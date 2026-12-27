@@ -9,6 +9,8 @@ def show_answer(answer):
     if isinstance(answer, str):
         st.markdown(answer)
         return
+    if answer.get("notice"):
+        st.warning(answer["notice"])
     st.markdown(answer.get("answer", "No answer available."))
     links = dict.fromkeys(
         x

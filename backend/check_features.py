@@ -76,11 +76,12 @@ def check_web(client, uid):
         for x in answer["contributing_links"]
         if x.startswith("https://")
     ]
+    print("Search provider:", answer["source_provider"], answer.get("notice", ""))
     print("Web answer:", answer["answer"][:450])
     print("Grounded source hosts:", hosts)
     if not any(hosts) or not all(x in text for x in ("r2019a", "readmatrix(", ".csv")):
         raise RuntimeError("Expected a grounded readmatrix release and CSV example")
-    print("Google grounding, correct release, CSV example and saved history passed.")
+    print("Live lookup, correct release, CSV example and saved history passed.")
 
 
 def check_features(client, uid):

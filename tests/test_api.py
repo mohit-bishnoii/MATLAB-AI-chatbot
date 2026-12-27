@@ -216,3 +216,30 @@ def test_quota_metadata_is_redacted():
         }
     }
     assert quota_info(response) == ("per-minute", 33)
+
+
+def test_direct_reference_on_quota(monkeypatch):
+    import requests
+    from agents import web_search
+
+    def unavailable(*a, **kw):
+        raise web_search.ProviderError("Limit (429)", 429)
+
+    def fetch(url, **kw):
+        assert url == "https://www.mathworks.com/help/matlab/ref/readtable.html"
+        assert kw["allow_redirects"] is False
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'<h1>readtable</h1><p itemprop="purpose">Read table</p><code class="synopsis">T = readtable(filename)</code><p>.csv</p><strong>Introduced in R2013b</strong>'
+        return response
+
+    monkeypatch.setattr(web_search, "generate", unavailable)
+    monkeypatch.setattr(requests, "get", fetch)
+    result = web_search.search(
+        "previous question about plot", "When was readtable introduced? CSV example"
+    )
+    assert result["source_provider"] == "MathWorks"
+    assert "429" in result["notice"]
+    assert "R2013b" in result["answer"] and "readtable('data.csv')" in result["answer"]
+    with pytest.raises(web_search.ProviderError):
+        web_search.search("readtable", "https://example.org")

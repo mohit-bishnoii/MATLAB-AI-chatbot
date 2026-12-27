@@ -4,3 +4,5 @@ python-dotenv>=1,<2
 langgraph>=1,<2
 Pillow>=11,<14
 requests>=2.32,<3
+beautifulsoup4>=4.12,<5
+Pygments>=2.19,<3
