@@ -45,7 +45,7 @@ jobs:
           python -m pip install -r requirements-rag.txt -r requirements-test.txt
       - name: Run regression tests
         run: python -m pytest -q
-      - name: Verify live answer, documented remedy, citation and saved history
+      - name: Time live answer and verify remedy, citation and saved history
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_RAG: 'true'

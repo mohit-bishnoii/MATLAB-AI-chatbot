@@ -3,6 +3,7 @@
 import os
 import sys
 import uuid
+from time import perf_counter
 
 import database
 
@@ -35,6 +36,7 @@ def check():
             return
         cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
         rag_enabled = os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")
+        started = perf_counter()
         response = client.post(
             "/ask",
             json={
@@ -44,6 +46,7 @@ def check():
                 "chat_id": cid,
             },
         )
+        print(f"[timing] /ask took {perf_counter() - started:.2f}s")
         if response.status_code != 200:
             raise RuntimeError(response.json)
         answer = response.json["answer"]

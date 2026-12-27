@@ -172,18 +172,26 @@ def history(uid):
 
 
 def find_chat(uid, cid):
-    for chat in (history(uid) or {}).get("chat_history", []):
-        if chat.get("chat_id") == cid:
-            return chat
+    doc = db.user.find_one(
+        {"user_id": uid},
+        {"_id": 0, "chat_history": {"$elemMatch": {"chat_id": cid}}},
+    )
+    if doc and doc.get("chat_history"):
+        return doc["chat_history"][0]
     abort(404, "Chat not found.")
 
 
 @app.get("/user/chats/<user_id>")
 def chats(user_id):
+    # Streamlit refreshes the sidebar on each interaction. Omit message bodies.
+    doc = db.user.find_one(
+        {"user_id": user_id},
+        {"_id": 0, "chat_history.chat_id": 1, "chat_history.chat_name": 1},
+    )
     return jsonify(
         chats=[
             {"chat_id": c["chat_id"], "chat_name": c.get("chat_name", "Chat")}
-            for c in (history(user_id) or {}).get("chat_history", [])
+            for c in (doc or {}).get("chat_history", [])
             if c.get("chat_id")
         ]
     )

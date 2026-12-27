@@ -1,4 +1,5 @@
 from datetime import datetime
+from time import perf_counter
 
 import streamlit as st
 
@@ -57,10 +58,16 @@ def chat():
                 "MATLAB screenshot", type=["jpg", "png", "jpeg"], key="image" + cid
             )
             if image and st.button("Generate Answer from Image"):
-                question = call(
-                    "/image-to-query", files={"file": (image.name, image.getvalue())}
-                )["query"]
-                call("/ask", data={"chat_id": cid, "question": question, "mode": mode})
+                with st.spinner("Reading screenshot…", show_time=True):
+                    question = call(
+                        "/image-to-query",
+                        files={"file": (image.name, image.getvalue())},
+                    )["query"]
+                with st.spinner("Preparing answer…", show_time=True):
+                    call(
+                        "/ask",
+                        data={"chat_id": cid, "question": question, "mode": mode},
+                    )
         with st.expander("Autocomplete"):
             prefix = st.text_input(
                 "Start a MATLAB question", max_chars=500, key="prefix" + cid
@@ -82,8 +89,11 @@ def chat():
     if question:
         with st.chat_message("user"):
             st.markdown(question)
-        with st.chat_message("assistant"), st.spinner("Working…"):
+        label = "Searching the web…" if mode == "Web Search" else "Preparing answer…"
+        started = perf_counter()
+        with st.chat_message("assistant"), st.spinner(label, show_time=True):
             result = call(
                 "/ask", data={"chat_id": cid, "question": question, "mode": mode}
             )
             show_answer(result["answer"])
+            st.caption(f"Answered in {perf_counter() - started:.1f} seconds")
