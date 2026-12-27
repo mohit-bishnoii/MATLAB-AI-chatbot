@@ -8,7 +8,7 @@ import database
 
 
 def check():
-    if not os.getenv("GEMINI_API_KEY"):
+    if sys.argv[1:] != ["--web"] and not os.getenv("GEMINI_API_KEY"):
         raise SystemExit("Configure GEMINI_API_KEY in backend/.env first.")
     database.client.admin.command("ping")
     name = "chat_smoke_" + uuid.uuid4().hex

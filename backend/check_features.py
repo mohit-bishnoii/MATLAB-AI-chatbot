@@ -68,7 +68,7 @@ def check_image(client, uid):
 
 
 def check_web(client, uid):
-    query = "Search Google for the MathWorks readmatrix function reference. Which MATLAB release introduced readmatrix? Verify its Version History and give a CSV import example."
+    query = "Look up the MathWorks readmatrix function reference. Which MATLAB release introduced readmatrix? Verify its Version History and give a CSV import example."
     answer = ask(client, uid, query, "Web Search")
     text = answer["answer"].lower()
     hosts = [
@@ -81,7 +81,22 @@ def check_web(client, uid):
     print("Grounded source hosts:", hosts)
     if not any(hosts) or not all(x in text for x in ("r2019a", "readmatrix(", ".csv")):
         raise RuntimeError("Expected a grounded readmatrix release and CSV example")
+    if answer["source_provider"] != "MathWorks" or hosts != ["www.mathworks.com"]:
+        raise RuntimeError("Expected a direct MathWorks function reference")
     print("Live lookup, correct release, CSV example and saved history passed.")
+    topic = ask(
+        client, uid, "How do I plot two y axes on a chart in MATLAB?", "Web Search"
+    )
+    if (
+        topic["source_provider"] != "MathWorks"
+        or "yyaxis" not in topic["answer"].lower()
+        or not any(
+            link.endswith("/plotting-with-two-y-axes.html")
+            for link in topic["contributing_links"]
+        )
+    ):
+        raise RuntimeError("Expected the MathWorks two-axis plotting guide and yyaxis")
+    print("Live topic lookup and saved source passed.")
 
 
 def check_features(client, uid):

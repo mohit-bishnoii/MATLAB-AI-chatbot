@@ -12,6 +12,13 @@ import database
 
 @pytest.fixture(autouse=True)
 def isolate(monkeypatch):
+    from agents import mathworks, web_search
+
+    mathworks._download.cache_clear()
+    monkeypatch.setattr(web_search, "_google_retry_at", 0)
+    monkeypatch.setattr(
+        "requests.get", lambda *a, **kw: pytest.fail("Unexpected HTTP lookup")
+    )
     monkeypatch.setattr(database, "db", mongomock.MongoClient().test)
     monkeypatch.setenv("ADMIN_USERNAME", "root")
     monkeypatch.setenv("ADMIN_PASSWORD", "localtest")

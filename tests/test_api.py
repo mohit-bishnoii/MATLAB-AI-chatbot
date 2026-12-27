@@ -218,12 +218,12 @@ def test_quota_metadata_is_redacted():
     assert quota_info(response) == ("per-minute", 33)
 
 
-def test_direct_reference_on_quota(monkeypatch):
+def test_reference_never_needs_google(monkeypatch):
     import requests
     from agents import web_search
 
     def unavailable(*a, **kw):
-        raise web_search.ProviderError("Limit (429)", 429)
+        pytest.fail("Direct function lookup must not consume Google quota")
 
     def fetch(url, **kw):
         assert url == "https://www.mathworks.com/help/matlab/ref/readtable.html"
@@ -239,7 +239,5 @@ def test_direct_reference_on_quota(monkeypatch):
         "previous question about plot", "When was readtable introduced? CSV example"
     )
     assert result["source_provider"] == "MathWorks"
-    assert "429" in result["notice"]
     assert "R2013b" in result["answer"] and "readtable('data.csv')" in result["answer"]
-    with pytest.raises(web_search.ProviderError):
-        web_search.search("readtable", "https://example.org")
+    assert web_search.lookup("https://example.org") is None

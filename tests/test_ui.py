@@ -78,7 +78,7 @@ def test_image_and_web_controls(ui, model):
     assert len(ui.chat_message) == 2
     assert ui.markdown[-1].value == "Use MyVar(1)"
     ui.radio[1].set_value("Web Search").run()
-    ui.chat_input[0].set_value("Look up readmatrix on MathWorks").run()
+    ui.chat_input[0].set_value("What changed in MATLAB R2026b?").run()
     assert not ui.error and not ui.exception
     assert model[-1]["tools"] == [{"google_search": {}}]
     assert len(ui.chat_message) == 4
