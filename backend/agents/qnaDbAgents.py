@@ -9,6 +9,7 @@ def QuestionFinderAgent(query, history):
             if (
                 isinstance(answer, dict)
                 and answer.get("answer")
+                and not answer.get("excerpt_only")
                 and not answer["answer"].startswith("❌")
             ):
                 return answer

@@ -125,10 +125,9 @@ def test_local_index_uses_one_search_unless_expansion_requested(monkeypatch):
     monkeypatch.setattr(rag, "load_store", lambda: store)
     monkeypatch.setattr(rag, "generate_search_queries", lambda q: ["more", "more"])
     monkeypatch.delenv("RAG_EXPAND_QUERIES", raising=False)
-    rag.retrieve("original", "firewall connection", 6)
+    rag.retrieve("original", "original", 6)
     assert calls == ["original"]
-    monkeypatch.setenv("RAG_EXPAND_QUERIES", "true")
-    rag.retrieve("original", "firewall connection", 6)
+    rag.retrieve("original", "original", 6, expand=True)
     assert calls == ["original", "original", "more"]
 
 
@@ -137,3 +136,67 @@ def test_article_cache_verifies_bytes_before_loading(tmp_path):
     path.write_bytes(b"untrusted")
     with pytest.raises(ValueError, match="Unexpected bundled index"):
         rag.articles(path)
+
+
+def test_weak_article_retries_full_search_and_only_cites_used_sources(monkeypatch):
+    from langchain_core.documents import Document
+
+    unrelated = Document(
+        page_content="wrong", metadata={"source": "https://example.org/unrelated"}
+    )
+    right = Document(
+        page_content="solution", metadata={"source": "https://example.org/right"}
+    )
+    searches = []
+
+    def retrieve(q, question, k, *, expand=False):
+        searches.append(expand)
+        return [unrelated, right]
+
+    monkeypatch.setenv("ENABLE_RAG", "true")
+    monkeypatch.setattr(rag, "match_article", lambda *args: [unrelated])
+    monkeypatch.setattr(rag, "retrieve", retrieve)
+    answers = iter(["NO_MATCH", "SOURCES: 2\nActual solution"])
+    monkeypatch.setattr(rag, "generate", lambda q: {"answer": next(answers)})
+    result = rag.AnswerRagAgent("MATLAB issue")
+    assert searches == [True]
+    assert result["answer"] == "Actual solution"
+    assert result["contributing_links"] == ["https://example.org/right"]
+
+
+def test_uncovered_question_never_attaches_nearest_unrelated_links(monkeypatch):
+    from langchain_core.documents import Document
+
+    unrelated = Document(
+        page_content="wrong", metadata={"source": "https://example.org/wrong"}
+    )
+    monkeypatch.setenv("ENABLE_RAG", "true")
+    monkeypatch.setattr(rag, "match_article", lambda *args: [])
+    monkeypatch.setattr(rag, "retrieve", lambda *a, **kw: [unrelated])
+    answers = iter(["NO_MATCH", "SOURCES: 9\nUnrelated", "Check the release."])
+    monkeypatch.setattr(rag, "generate", lambda q: {"answer": next(answers)})
+    result = rag.AnswerRagAgent("MATLAB issue")
+    assert result["answer"] == "Check the release."
+    assert not result["contributing_links"]
+    assert "No supporting local documentation" in result["notice"]
+
+
+def test_quota_on_direct_match_preserves_excerpt_not_sticky(monkeypatch):
+    pytest.importorskip("langchain_community")
+    from main import run_qna_workflow
+
+    question = "How do I troubleshoot a Simulink firewall connection problem?"
+    monkeypatch.setenv("ENABLE_RAG", "true")
+
+    def busy(*args):
+        raise ProviderError("busy", 429)
+
+    monkeypatch.setattr(rag, "generate", busy)
+    answer = run_qna_workflow(question)
+    assert "allowing MATLAB" in answer["answer"]
+    assert answer["excerpt_only"] and answer["contributing_links"]
+    monkeypatch.setattr(rag, "generate", lambda q: {"answer": "SOURCES: 2\nFixed!"})
+    history = [
+        {"question": question, "mode": "MATLAB Troubleshooting", "answer": answer}
+    ]
+    assert run_qna_workflow(question, history)["answer"] == "Fixed!"

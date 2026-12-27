@@ -45,6 +45,9 @@ def model(monkeypatch):
         prompt = calls[-1]["contents"][0]["parts"][0]["text"]
         text = "yes" if prompt.startswith("Is the current") else "Use MyVar(1)"
 
+        if prompt.startswith("Answer the current MATLAB question"):
+            text = "SOURCES: 1\n" + text
+
         class Response:
             def raise_for_status(self):
                 pass

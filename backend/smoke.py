@@ -55,6 +55,8 @@ def check():
             raise RuntimeError(response.json)
         answer = response.json["answer"]
         saved = client.get(f"/user/chat/{uid}/{cid}").json["messages"]
+        if answer.get("excerpt_only"):
+            raise RuntimeError("Expected generated answer, got an excerpt")
         if not answer["answer"] or saved[-1]["answer"] != answer:
             raise RuntimeError("Answer did not round-trip")
         print(answer["answer"])
