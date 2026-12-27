@@ -100,3 +100,46 @@ def test_reject_external_paths():
     ):
         with pytest.raises(ValueError):
             mathworks.page(path)
+
+
+@pytest.mark.parametrize("key", ["", "test"])
+def test_general_overview_survives_google_limit(monkeypatch, key):
+    def wiki(url, **kwargs):
+        assert url == "https://en.wikipedia.org/w/api.php"
+        assert kwargs["params"]["titles"] == "one piece|One Piece"
+        assert "private" not in str(kwargs)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"query":{"pages":[{"ns":0,"title":"One Piece","extract":"A manga series."}]}}'
+        return response
+
+    monkeypatch.setattr(requests, "get", wiki)
+    monkeypatch.setenv("GEMINI_API_KEY", key)
+    monkeypatch.setattr(web_search, "_google_retry_at", float("inf"))
+    result = web_search.search("private MATLAB chat", "can u tell me about one piece")
+    assert result["answer"] == "A manga series."
+    assert result["contributing_links"] == ["https://en.wikipedia.org/wiki/One_Piece"]
+
+
+def test_no_unrelated_or_unsourced_web_answers(monkeypatch, model):
+    def ambiguous(*args, **kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"query":{"pages":[{"ns":0,"title":"Mercury","pageprops":{"disambiguation":""},"extract":"Multiple meanings"}]}}'
+        return response
+
+    monkeypatch.setattr(requests, "get", ambiguous)
+    result = web_search.search("private context", "Tell me about Mercury")
+    assert result["source_provider"] == "Google Search"
+    assert "private context" not in str(model)
+    assert "Tell me about Mercury" in str(model)
+
+
+def test_encyclopedia_skips_live_or_private_queries():
+    for question in (
+        "What is the latest news?",
+        "What is my username?",
+        "what is https://a.com",
+        "What is MATLAB?",
+    ):
+        assert web_search.overview(question) is None

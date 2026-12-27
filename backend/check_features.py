@@ -97,6 +97,14 @@ def check_web(client, uid):
     ):
         raise RuntimeError("Expected the MathWorks two-axis plotting guide and yyaxis")
     print("Live topic lookup and saved source passed.")
+    overview = ask(client, uid, "can u tell me about one piece", "Web Search")
+    if (
+        overview["source_provider"] != "Wikipedia"
+        or "manga" not in overview["answer"].casefold()
+        or overview["contributing_links"] != ["https://en.wikipedia.org/wiki/One_Piece"]
+    ):
+        raise RuntimeError("Expected a sourced overview of One Piece")
+    print("Live One Piece overview and saved source passed.")
 
 
 def check_features(client, uid):

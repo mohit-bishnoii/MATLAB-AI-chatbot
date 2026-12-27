@@ -10,6 +10,7 @@ from pygments.token import Name
 
 from . import mathworks
 from .gemini import ProviderError, generate
+from .overview import overview
 
 # Common English words that are also builtins. Still accept explicit calls, e.g. help().
 AMBIGUOUS = frozenset(
@@ -200,24 +201,27 @@ _google_retry_at = 0.0
 
 def search(prompt, question):
     global _google_retry_at
-    # Don't send the question to a search provider when the docs already cover it.
-    answer = lookup(question) or topic_result(question, prompt)
+    # Keep topic changes independent of old MATLAB prompts. Only the current
+    # question is shared with general search providers.
+    answer = lookup(question) or overview(question) or topic_result(question, prompt)
     if answer:
         return answer
+    fallback = "No direct reference matched. Try a specific topic or MATLAB function."
     if time.monotonic() < _google_retry_at:
-        raise ProviderError(
-            "No matching MathWorks page. Google Search is rate limited. Try MATLAB Troubleshooting or a specific MATLAB function.",
-            429,
-        )
+        raise ProviderError("Google Search is rate limited (429). " + fallback, 429)
+    if not os.getenv("GEMINI_API_KEY"):
+        raise ProviderError(fallback + " Broader Google Search requires GEMINI_API_KEY.")
     try:
         answer = generate(
-            "Use Google Search for this MATLAB question. Verify details with MathWorks documentation when available.\n"
-            + prompt,
+            "Use Google Search to answer the following question on its own topic. "
+            "Prefer primary sources, including MathWorks for MATLAB questions.\n"
+            + question,
             web=True,
         )
     except ProviderError as exc:
         if exc.status == 429:
             _google_retry_at = time.monotonic() + 60
+            raise ProviderError(f"{exc} {fallback}", 429) from exc
         raise
     answer["source_provider"] = "Google Search"
     return answer
