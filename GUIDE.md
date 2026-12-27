@@ -39,10 +39,11 @@ Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions se
 | MONGODB_URI | Use mongodb://127.0.0.1:27017 for the container or your Atlas connection string |
 | ENABLE_RAG | Set true for the bundled documentation and citations |
 | RAG_INDEX | Keep bundled for the repository index |
+| RAG_EXPAND_QUERIES | Defaults to false. Set true to force multi-query vector retrieval at the cost of additional latency and a Gemini request. |
 | ADMIN_USERNAME and ADMIN_PASSWORD | Optional. Set both for dashboard access |
 | PORT | Default 5000. On a Mac, try 5001 if another service occupies 5000 |
 
-For a lighter installation, install only requirements.txt and leave ENABLE_RAG=false. That skips local documentation search. With retrieval enabled the first question downloads the BGE model, so allow extra time and make sure Hugging Face is reachable.
+For a lighter installation, install only requirements.txt and leave ENABLE_RAG=false. That skips local documentation search. With retrieval enabled, distinctive article matches can skip the BGE model entirely. The first vector search can take longer while it downloads BGE from Hugging Face.
 
 ### Launch
 
@@ -63,7 +64,7 @@ If you changed the port, set `export BACKEND_URL=http://127.0.0.1:5001` in termi
 
 ### Try the features
 
-1. In MATLAB Troubleshooting, ask how to troubleshoot a firewall blocking a Simulink Real-Time target. With retrieval enabled, check that the response contains a concrete remedy and a MathWorks source.
+1. In MATLAB Troubleshooting, ask how to troubleshoot a firewall blocking a Simulink Real-Time target. With retrieval enabled, check that the response contains a concrete remedy and a MathWorks source. Use a new chat to time a fresh answer. Streamlit shows elapsed time during the request and below the new reply. An immediate repeat may just reuse the saved answer.
 2. Open Image troubleshooting, upload a PNG or JPEG and click Generate Answer from Image. The extracted question and answer appear in the selected chat. Check that code and error identifiers retain their case.
 3. Start a new chat, select Web Search and ask which MATLAB release introduced readmatrix. Request a CSV example and check the linked sources.
 4. Switch chats, log out and log back in. Each answer and its references should still belong to the original chat.
@@ -85,7 +86,9 @@ flowchart TD
     G -->|Immediate repeat| I[Reuse last answer]
     G -->|General| J[Short response]
     G -->|MATLAB| K{Retrieval enabled}
-    K -->|Yes| L[BGE and FAISS]
+    K -->|Yes| Q{Unique article match}
+    Q -->|Yes| M[Gemini with excerpts]
+    Q -->|No or expansion enabled| L[BGE and FAISS]
     L --> M[Gemini with excerpts]
     K -->|No| N[Direct Gemini answer]
     H -->|Grounded answer| O
@@ -109,7 +112,7 @@ flowchart TD
 
 1. Web Search first looks for a matching MathWorks reference or guide. Only an unmatched request needs Google Search grounding. See the search details below.
 2. For an immediate repeat of at least 20 characters in the same troubleshooting mode, qnaDbAgents.py and answerQnaAgent.py can return the last successful answer. Exact case matters for MATLAB identifiers. This is separate from the old shared qnaDB files.
-3. For other questions, decisionAgents.py asks Gemini whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
+3. A question that names MATLAB, Simulink or Speedgoat goes straight to troubleshooting. For ambiguous questions, decisionAgents.py asks Gemini whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
 4. For MATLAB queries, answerRagAgent.py answers directly when retrieval is off. When enabled it fetches excerpts before generating an answer.
 5. [gemini.py](backend/agents/gemini.py) sends stateless REST requests. It handles text, image bytes and Google grounding. [imageQueryAgent.py](backend/agents/imageQueryAgent.py) validates image dimensions and format before sending image data to Gemini. The second request uses the extracted text in the selected mode. The original screenshot is not saved in the MongoDB message.
 6. autocompleteAgent.py suggests up to three matching completions on demand. queryAnnotatorAgent.py is a separate categorization utility outside the current answer graph.
@@ -129,8 +132,9 @@ When the docs do not cover a request, the app can still ask Google through Gemin
 [RAG](backend/agents/answerRagAgent.py) means retrieval-augmented generation. BGE produces a numerical representation of a search query. FAISS compares it with the saved document vectors. Gemini writes the answer. There is no training step at startup.
 
 - The bundled index has 3,631 vectors of dimension 768 from 249 source URLs. Many passages repeat. Most of the material concerns Simulink Real-Time and related topics. It is not a complete MATLAB manual. Use Web Search for broader or newer information.
-- The backend checks both bundled files against the expected Git blob IDs, loads the CPU embedding model and caches the store for that process. If using a custom index, only load one you built and trust because the metadata is serialized with pickle.
-- Gemini suggests up to four search variants. Invalid output falls back to the original question. The original is always searched. Each search requests extra hits, removes duplicate text from the same source and keeps up to six distinct excerpts.
+- The default search checks the Git blob ID of the bundled document file and groups passages by source in memory. It compares the current question to words from each article URL. A single match must cover at least half the title, share at least two terms and include a term in at most three titles. The backend sends passages from that article, including the symptom and available workaround, directly to Gemini.
+- For ambiguous and unmatched questions the backend verifies both bundled files, loads the CPU embedding model and caches the vector store for that process. A custom index always uses vector search. If using a custom index, only load one you built and trust because the metadata is serialized with pickle.
+- Vector search runs once by default. With RAG_EXPAND_QUERIES=true, Gemini suggests up to four search variants. Invalid output falls back to the original question. The original is always searched. Each search requests extra hits, removes duplicate text from the same source and keeps up to six distinct excerpts.
 - Reciprocal rank fusion adds 1/(60 + position) for each different search in which an excerpt appears, starting at position zero. This rewards passages that rank well across queries. One repeated passage can contribute only once per search.
 - The top six passages may describe symptoms while the fix is filed elsewhere in the same article. The backend adds matching solution or workaround sections, removes repeats, limits each excerpt to 4,000 characters and asks Gemini to flag insufficient evidence. The UI shows up to five distinct source links. A source link indicates retrieval and does not guarantee that every statement is correct.
 - [scrapingAgent.py](backend/agents/scrapingAgent.py) is a separate builder. It starts from MathWorks troubleshooting documentation, follows related links, extracts sections, splits the text, embeds it and writes a separate local index. It is not part of normal startup.
@@ -139,7 +143,7 @@ When the docs do not cover a request, the app can still ask Google through Gemin
 
 Suppose a Simulink Real-Time dialog says it cannot connect to TargetPC1. Streamlit sends the file as multipart form data to `POST /image-to-query`. Gemini reads the text and preserves the identifier. The UI then posts the extracted question, selected mode and chat ID to `POST /ask`. In troubleshooting mode, retrieval can find a matching error dialog and its workaround on the same MathWorks page. In Web Search mode the extracted question goes through the documentation-first search described above. Opening the chat again reads the saved question and answer without submitting the image a second time.
 
-A typical retrieval turn can use three Gemini requests for classification, search variants and the answer. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
+An explicit MATLAB question normally needs one Gemini request for the answer. Ambiguous questions can add a classification request. Optional query expansion adds another request. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
 
 ## 4. Storage and error handling
 

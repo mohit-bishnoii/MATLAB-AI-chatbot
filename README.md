@@ -58,11 +58,13 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 .venv/bin/python -m pip install -r requirements-rag.txt
 ```
 
-Set ENABLE_RAG=true and restart Flask. The first retrieval downloads
+Set ENABLE_RAG=true and restart Flask. A distinctive match to a bundled article
+can use its text directly. Other questions use one vector search by default.
+Set RAG_EXPAND_QUERIES=true to opt into slower multi-query vector search.
+The first vector search downloads
 BAAI/bge-base-en-v1.5 and uses CPU. Allow time and disk space for PyTorch
 and model files. The bundled FAISS data covers a subset of MathWorks
-documentation, with an emphasis on Simulink Real-Time. Its two Git blob IDs
-are checked before loading. Only use trusted indexes because metadata uses pickle.
+documentation, with an emphasis on Simulink Real-Time. Each bundled file is checked against its Git blob ID before use. Only use trusted indexes because metadata uses pickle.
 To build a separate local index from MathWorks documentation, run
 `python backend/agents/scrapingAgent.py` with the environment active, then
 set RAG_INDEX=local and restart. The original files stay untouched.
