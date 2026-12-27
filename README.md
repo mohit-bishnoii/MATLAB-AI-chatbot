@@ -1,5 +1,7 @@
 # MATLAB Troubleshooting Chatbot
 
+[Step-by-step setup, code walkthrough, data flow and verification](GUIDE.md)
+
 The Streamlit client talks to Flask. MongoDB stores accounts and conversations.
 LangGraph routes requests to Gemini, optional FAISS documentation retrieval, or
 Google Search. Only the last five turns from the selected chat are sent as

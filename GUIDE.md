@@ -1,0 +1,185 @@
+# Run and understand the MATLAB Troubleshooting Chatbot
+
+## 1. Reproduce the verified setup
+
+Use a fresh checkout of the repair branch. The commands below use macOS or Linux with Bash or Zsh. Install Git, Python 3.12 and either MongoDB or Docker first. You can also supply an Atlas URI. The chatbot explains MATLAB issues without launching MATLAB or executing submitted code.
+
+```bash
+git clone --branch fix/chatbot-reliability https://github.com/mohit-bishnoii/MATLAB-AI-chatbot.git
+cd MATLAB-AI-chatbot
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements-rag.txt -r requirements-test.txt
+cp -n backend/.env.example backend/.env
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+On Linux with a CPU-only machine, install the CPU build before the requirements to avoid downloading GPU libraries. The GitHub runner uses `python -m pip install torch==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu`. On Windows PowerShell, use `py -3.12 -m venv .venv`, activate with `.\.venv\Scripts\Activate.ps1` and use `Copy-Item backend/.env.example backend/.env` only if the destination is absent. Use the activated Python in both terminals.
+
+### Start MongoDB
+
+Skip this command when using an existing server. For a new local development database with persistent storage, run once
+
+```bash
+docker run -d --name matlab-chat-mongo -p 127.0.0.1:27017:27017 -v matlab-chat-data:/data/db mongo:7
+```
+
+On subsequent starts use `docker start matlab-chat-mongo`. Stop it with `docker stop matlab-chat-mongo`. Keep this unauthenticated development instance bound to localhost.
+
+### Configure the backend
+
+Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions secret is available only to the runner. Your own computer needs a Gemini key too.
+
+| Setting | What to put there |
+| --- | --- |
+| GEMINI_API_KEY | Your private Gemini key with image and Google Search access |
+| GEMINI_MODEL | Keep the example value unless your account requires a different compatible model |
+| SECRET_KEY | The random value printed by the Python command above. Keep it stable and private |
+| MONGODB_URI | Use mongodb://127.0.0.1:27017 for the container or your Atlas connection string |
+| ENABLE_RAG | Set true for the bundled documentation and citations |
+| RAG_INDEX | Keep bundled for the repository index |
+| ADMIN_USERNAME and ADMIN_PASSWORD | Optional. Set both for dashboard access |
+| PORT | Default 5000. On a Mac, try 5001 if another service occupies 5000 |
+
+For a lighter installation, install only requirements.txt and leave ENABLE_RAG=false. That skips local documentation search. With retrieval enabled the first question downloads the BGE model, so allow extra time and make sure Hugging Face is reachable.
+
+### Launch
+
+In terminal one, from the repository root with the virtual environment active, run
+
+```bash
+python backend/database.py
+```
+
+Open http://127.0.0.1:5000/health and check for database status ok and gemini_configured true. This checks key presence only. In terminal two, from the same folder, run
+
+```bash
+source .venv/bin/activate
+python -m streamlit run frontend/app.py
+```
+
+If you changed the port, set `export BACKEND_URL=http://127.0.0.1:5001` in terminal two first and adjust the health URL too. Visit http://localhost:8501, choose Sign Up and create an account. Stop either process with Ctrl+C.
+
+### Try the features
+
+1. In MATLAB Troubleshooting, ask how to troubleshoot a firewall blocking a Simulink Real-Time target. With retrieval enabled, check that the response contains a concrete remedy and a MathWorks source.
+2. Open Image troubleshooting, upload a PNG or JPEG and click Generate Answer from Image. The extracted question and answer appear in the selected chat. Check that code and error identifiers retain their case.
+3. Start a new chat, select Web Search and ask which MATLAB release introduced readmatrix. Request a CSV example and check the linked sources.
+4. Switch chats, log out and log back in. Each answer and its references should still belong to the original chat.
+
+## 2. How a request moves through the code
+
+```mermaid
+flowchart TD
+    A[Streamlit] --> B{Input}
+    B -->|Screenshot| C[Gemini vision]
+    C --> D[Extracted question]
+    D --> E[Flask ask]
+    B -->|Text| E
+    E --> F[Check session and owned chat]
+    F --> G[LangGraph router]
+    G -->|Web| H[Google Search grounding]
+    G -->|Immediate repeat| I[Reuse last answer]
+    G -->|General| J[Short response]
+    G -->|MATLAB| K{Retrieval enabled}
+    K -->|Yes| L[BGE and FAISS]
+    L --> M[Gemini with excerpts]
+    K -->|No| N[Direct Gemini answer]
+    H --> O[Store answer and links]
+    I --> O
+    J --> O
+    M --> O
+    N --> O
+    O --> P[Render chat]
+```
+
+### UI and API
+
+- [frontend/app.py](frontend/app.py) selects login, chat or admin. [auth.py](frontend/libs/auth.py) posts credentials and retains a signed token in Streamlit session state. [api.py](frontend/libs/api.py) attaches it to requests, handles timeouts and clears expired sessions.
+- [chat.py](frontend/libs/chat.py) uses chat IDs for selection. It loads the selected conversation from Flask, handles uploads and suggestions and displays answers and source buttons. Choosing a suggestion fills the input for editing. A new chat has independent history.
+- [database.py](backend/database.py) handles Flask routes and MongoDB. Signup hashes passwords and creates a welcome chat. Login verifies the password, migrates legacy plaintext credentials on successful login and issues an eight-hour signed token. The server checks ownership and admin privileges. A URL parameter cannot grant access.
+- [admin.py](frontend/libs/admin.py) combines account names and chat logs to calculate nonempty session counts and last activity. It filters by date, user and message text and offers CSV and raw JSON exports. Admins have access to private messages.
+
+### Answer selection
+
+[main.py](backend/main.py) builds a prompt from the current question and up to five previous turns in this chat. Each old question is capped at 2,000 characters and each old answer at 3,000. No global conversation is shared between users.
+
+1. Web Search goes directly to the Gemini Google Search tool. The provider returns the answer and grounding metadata. Source buttons come from that metadata. The app rejects a Web Search answer without HTTPS source links, so an unverified response cannot be stored as a successful search.
+2. For an immediate repeat of at least 20 characters in the same troubleshooting mode, qnaDbAgents.py and answerQnaAgent.py can return the last successful answer. Exact case matters for MATLAB identifiers. This is separate from the old shared qnaDB files.
+3. For other questions, decisionAgents.py asks Gemini whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
+4. For MATLAB queries, answerRagAgent.py answers directly when retrieval is off. When enabled it fetches excerpts before generating an answer.
+5. [gemini.py](backend/agents/gemini.py) sends stateless REST requests. It handles text, image bytes and Google grounding. [imageQueryAgent.py](backend/agents/imageQueryAgent.py) validates image dimensions and format before sending image data to Gemini. The second request uses the extracted text in the selected mode. The original screenshot is not saved in the MongoDB message.
+6. autocompleteAgent.py suggests up to three matching completions on demand. queryAnnotatorAgent.py is a separate categorization utility outside the current answer graph.
+
+## 3. What retrieval does
+
+[RAG](backend/agents/answerRagAgent.py) means retrieval-augmented generation. BGE produces a numerical representation of a search query. FAISS compares it with the saved document vectors. Gemini writes the answer. There is no training step at startup.
+
+- The bundled index has 3,631 vectors of dimension 768 from 249 source URLs. Many passages repeat. Most of the material concerns Simulink Real-Time and related topics. It is not a complete MATLAB manual. Use Web Search for broader or newer information.
+- The backend checks both bundled files against the expected Git blob IDs, loads the CPU embedding model and caches the store for that process. If using a custom index, only load one you built and trust because the metadata is serialized with pickle.
+- Gemini suggests up to four search variants. Invalid output falls back to the original question. The original is always searched. Each search requests extra hits, removes duplicate text from the same source and keeps up to six distinct excerpts.
+- Reciprocal rank fusion adds 1/(60 + position) for each different search in which an excerpt appears, starting at position zero. This rewards passages that rank well across queries. One repeated passage can contribute only once per search.
+- The top six passages may describe symptoms while the fix is filed elsewhere in the same article. The backend adds matching solution or workaround sections, removes repeats, limits each excerpt to 4,000 characters and asks Gemini to flag insufficient evidence. The UI shows up to five distinct source links. A source link indicates retrieval and does not guarantee that every statement is correct.
+- [scrapingAgent.py](backend/agents/scrapingAgent.py) is a separate builder. It starts from MathWorks troubleshooting documentation, follows related links, extracts sections, splits the text, embeds it and writes a separate local index. It is not part of normal startup.
+
+### Trace a screenshot from upload to answer
+
+Suppose a Simulink Real-Time dialog says it cannot connect to TargetPC1. Streamlit sends the file as multipart form data to `POST /image-to-query`. Gemini reads the text and preserves the identifier. The UI then posts the extracted question, selected mode and chat ID to `POST /ask`. In troubleshooting mode, retrieval can find a matching error dialog and its workaround on the same MathWorks page. In Web Search mode the extracted question goes to Google grounding instead. Opening the chat again reads the saved question and answer without submitting the image a second time.
+
+A typical retrieval turn can use three Gemini requests for classification, search variants and the answer. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
+
+## 4. Storage and error handling
+
+MongoDB keeps three collections in the troubleshooter database.
+
+| Collection | Purpose |
+| --- | --- |
+| user_credentials | Username, generated user ID and password hash |
+| user | One document per user with chat_history, each chat containing its name, ID and messages |
+| qna | Legacy admin-only question store, separate from normal chat memory |
+
+A message stores its question ID, question, structured answer, mode and UTC timestamp. Flask appends it only after generation succeeds and the target chat still exists. The update matches the user and chat together. If a request fails, no placeholder answer is added. The one-document-per-user design will eventually need a separate messages collection for very large histories.
+
+| Symptom | Check |
+| --- | --- |
+| Login or signup fails | Check /health, the MongoDB URI and duplicate usernames. After a backend restart with a new signing key, sign in again. |
+| Image rejected | Use a readable PNG or JPEG up to 16 megapixels. The complete request must fit within 9 MiB. Crop out personal data before uploading. |
+| Retrieval unavailable | Check both bundled files, the optional dependencies and the first BGE download. Use the same Python environment for installation and launch. |
+| No model answer | Check API key, model availability, quota and network. A configured key can still be rejected by the provider. |
+| Old source code after cloning | Run git branch --show-current and verify fix/chatbot-reliability. |
+
+### API map
+
+| Method and route | Behavior |
+| --- | --- |
+| GET /health | Ping MongoDB and check for a configured key |
+| POST /signup and /auth | Create an account or start a session. Send the returned token as a Bearer token on subsequent requests |
+| GET /user/chats/{user_id} | List chat IDs and names |
+| GET /user/chat/{user_id}/{chat_id} | Read one chat with its saved messages |
+| POST /create-chat and /delete-chat | Create a named chat or remove a chat by ID |
+| POST /ask | Submit question, chat_id and mode. Returns the structured answer and questionId |
+| POST /image-to-query | Read the uploaded file field and return a question |
+| GET /suggest?q=... | Return up to three completions |
+| GET /history/{user_id}, /hist/{user_id} and /user/questions/{user_id} | Retrieve account history or its questions |
+| GET /admin/users and /admin/raw_logs | Provide administrator data |
+| POST /add-qna and GET /get-answer or /qna/{ques_id} | Maintain legacy Q&A records as an admin |
+
+## 5. Verify after changes
+
+From the repository root with the virtual environment active, run
+
+```bash
+python -m pip check
+python -m pytest -q
+python backend/smoke.py
+# Separate the request bursts on a rate-limited key.
+python -c "import time; time.sleep(65)"
+python backend/smoke.py --features
+```
+
+The first two commands need no Gemini key. The automated suite uses simulated provider responses and MongoDB, and the Streamlit tests talk to a local Flask server. The two smoke commands use real Gemini requests and a running MongoDB server. They create and remove a uniquely named test database, so use a development connection with the corresponding permissions. Gemini and Search usage may incur charges.
+
+The first smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The second uses a window from the original screenshot under results, verifies the target name, requests troubleshooting, and separately checks a web answer and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). Both cases compare the stored chat with the returned answer.
+
+The Flask development server is intended for local use. Before public deployment, plan for HTTPS, rate limits, access controls, backups and retention of prompts and chat logs. Gemini receives question context and uploaded images. Web Search can send queries to Google. Avoid entering secrets.
