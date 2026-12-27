@@ -22,10 +22,13 @@ def check():
         uid = signup.json["user_id"]
         client.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + signup.json["token"]
         cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
+        rag_enabled = os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")
         response = client.post(
             "/ask",
             json={
-                "question": "Why does MATLAB give an error if I use A(0) on a numeric vector?",
+                "question": "How do I troubleshoot a firewall blocking the Simulink Real-Time target computer connection?"
+                if rag_enabled
+                else "Why does MATLAB give an error if I use A(0) on a numeric vector?",
                 "chat_id": cid,
             },
         )
@@ -36,11 +39,12 @@ def check():
         if not answer["answer"] or saved[-1]["answer"] != answer:
             raise RuntimeError("Answer did not round-trip")
         print(answer["answer"])
-        if (
-            os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")
-            and not answer["contributing_links"]
+        if rag_enabled and not any(
+            "firewall" in link.lower() for link in answer["contributing_links"]
         ):
-            raise RuntimeError("No documentation sources returned")
+            raise RuntimeError(
+                "Expected the MathWorks firewall troubleshooting reference"
+            )
         print("Live chat and history passed.")
     finally:
         database.client.drop_database(name)

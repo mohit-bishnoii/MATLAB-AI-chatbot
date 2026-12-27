@@ -58,3 +58,14 @@ def test_faiss(monkeypatch, tmp_path, model):
     result = rag.AnswerRagAgent("plot", k=1)
     assert result["contributing_links"] == ["https://example.org/plot"]
     assert "plot data" in str(model[-1])
+
+
+def test_duplicate_hits_cannot_outvote_cross_query_matches():
+    from langchain_core.documents import Document
+
+    repeat = Document(page_content="repeated")
+    consensus = Document(page_content="shared")
+    assert rag.reciprocal_rank_fusion([[repeat] * 5 + [consensus], [consensus]]) == [
+        consensus,
+        repeat,
+    ]

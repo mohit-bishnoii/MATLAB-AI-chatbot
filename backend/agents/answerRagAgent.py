@@ -55,11 +55,21 @@ def generate_search_queries(query):
     return [query]
 
 
+def unique_hits(docs):
+    """Count an excerpt once per search, even if the index contains copies."""
+    seen = set()
+    for doc in docs:
+        key = (doc.page_content, doc.metadata.get("source"))
+        if key not in seen:
+            seen.add(key)
+            yield doc
+
+
 def reciprocal_rank_fusion(results, k=60):
     scores = {}
     documents = {}
     for docs in results:
-        for rank, doc in enumerate(docs):
+        for rank, doc in enumerate(unique_hits(docs)):
             key = (doc.page_content, doc.metadata.get("source"))
             documents[key] = doc
             scores[key] = scores.get(key, 0) + 1 / (rank + k)
@@ -75,7 +85,8 @@ def AnswerRagAgent(query, k=6):
     try:
         store = load_store()
         results = [
-            store.similarity_search(q, k=k) for q in generate_search_queries(query)
+            list(unique_hits(store.similarity_search(q, k=k * 4)))[:k]
+            for q in generate_search_queries(query)
         ]
         docs = reciprocal_rank_fusion(results)[:k]
     except Exception as exc:
