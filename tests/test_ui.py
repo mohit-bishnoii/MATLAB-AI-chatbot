@@ -86,3 +86,32 @@ def test_image_and_web_controls(ui, model):
     ui.run()
     assert len(ui.chat_message) == 4
     assert ui.get("link_button")[-1].url == "https://example.org"
+
+
+def test_switch_from_matlab_to_general_web_during_quota_limit(ui, monkeypatch, model):
+    import requests
+    from agents import web_search
+
+    login(ui, "Sign Up", "same-chat")
+    ui.chat_input[0].set_value("How do I fix an issue with MATLAB?").run()
+    assert not ui.error and len(ui.chat_message) == 2
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setattr(web_search, "_google_retry_at", float("inf"))
+
+    def wiki(url, **kwargs):
+        assert url == "https://en.wikipedia.org/w/api.php"
+        assert kwargs["params"]["titles"] == "one piece|One Piece"
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"query":{"pages":[{"title":"One Piece","ns":0,"extract":"A manga series."}]}}'
+        return response
+
+    monkeypatch.setattr(requests, "get", wiki)
+    ui.radio[1].set_value("Web Search").run()
+    ui.chat_input[0].set_value("can u tell me about one piece").run()
+    assert not ui.error and not ui.exception
+    assert ui.markdown[-1].value == "A manga series."
+    assert ui.get("link_button")[-1].url.endswith("/wiki/One_Piece")
+    ui.run()
+    assert len(ui.chat_message) == 4 and len(model) == 1
+    assert ui.markdown[-1].value == "A manga series."
