@@ -156,8 +156,10 @@ def test_weak_article_retries_full_search_and_only_cites_used_sources(monkeypatc
     monkeypatch.setenv("ENABLE_RAG", "true")
     monkeypatch.setattr(rag, "match_article", lambda *args: [unrelated])
     monkeypatch.setattr(rag, "retrieve", retrieve)
-    answers = iter(["NO_MATCH", "SOURCES: 2\nActual solution"])
-    monkeypatch.setattr(rag, "generate", lambda q: {"answer": next(answers)})
+    answers = iter(
+        ['{"sources":[],"answer":""}', '{"sources":[2],"answer":"Actual solution"}']
+    )
+    monkeypatch.setattr(rag, "generate", lambda q, **kwargs: {"answer": next(answers)})
     result = rag.AnswerRagAgent("MATLAB issue")
     assert searches == [True]
     assert result["answer"] == "Actual solution"
@@ -173,8 +175,14 @@ def test_uncovered_question_never_attaches_nearest_unrelated_links(monkeypatch):
     monkeypatch.setenv("ENABLE_RAG", "true")
     monkeypatch.setattr(rag, "match_article", lambda *args: [])
     monkeypatch.setattr(rag, "retrieve", lambda *a, **kw: [unrelated])
-    answers = iter(["NO_MATCH", "SOURCES: 9\nUnrelated", "Check the release."])
-    monkeypatch.setattr(rag, "generate", lambda q: {"answer": next(answers)})
+    answers = iter(
+        [
+            '{"sources":[],"answer":""}',
+            '{"sources":[9],"answer":"Unrelated"}',
+            "Check the release.",
+        ]
+    )
+    monkeypatch.setattr(rag, "generate", lambda q, **kwargs: {"answer": next(answers)})
     result = rag.AnswerRagAgent("MATLAB issue")
     assert result["answer"] == "Check the release."
     assert not result["contributing_links"]
@@ -188,14 +196,16 @@ def test_quota_on_direct_match_preserves_excerpt_not_sticky(monkeypatch):
     question = "How do I troubleshoot a Simulink firewall connection problem?"
     monkeypatch.setenv("ENABLE_RAG", "true")
 
-    def busy(*args):
+    def busy(*args, **kwargs):
         raise ProviderError("busy", 429)
 
     monkeypatch.setattr(rag, "generate", busy)
     answer = run_qna_workflow(question)
     assert "allowing MATLAB" in answer["answer"]
     assert answer["excerpt_only"] and answer["contributing_links"]
-    monkeypatch.setattr(rag, "generate", lambda q: {"answer": "SOURCES: 2\nFixed!"})
+    monkeypatch.setattr(
+        rag, "generate", lambda q, **kw: {"answer": '{"sources":[2],"answer":"Fixed!"}'}
+    )
     history = [
         {"question": question, "mode": "MATLAB Troubleshooting", "answer": answer}
     ]

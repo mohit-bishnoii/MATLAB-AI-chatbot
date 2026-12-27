@@ -46,7 +46,10 @@ def model(monkeypatch):
         text = "yes" if prompt.startswith("Is the current") else "Use MyVar(1)"
 
         if prompt.startswith("Answer the current MATLAB question"):
-            text = "SOURCES: 1\n" + text
+            assert (
+                calls[-1]["generationConfig"]["responseMimeType"] == "application/json"
+            )
+            text = '{"sources":[1],"answer":"Use MyVar(1)"}'
 
         class Response:
             def raise_for_status(self):

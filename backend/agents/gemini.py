@@ -86,8 +86,10 @@ def request_content(model, key, payload):
             ) from exc
 
 
-def ollama(model, prompt, image):
+def ollama(model, prompt, image, schema):
     payload = {"model": model, "prompt": prompt, "stream": False}
+    if schema:
+        payload["format"] = schema
     if image:
         payload["images"] = [image["data"]]
     try:
@@ -118,20 +120,20 @@ def ollama(model, prompt, image):
     return {"answer": answer, "contributing_links": [], "model_provider": "Ollama"}
 
 
-def generate(prompt, *, image=None, web=False):
+def generate(prompt, *, image=None, web=False, schema=None):
     # A plain local completion cannot verify web sources.
     local = os.getenv("OLLAMA_MODEL", "").strip() if not web else ""
     if local and not os.getenv("GEMINI_API_KEY"):
-        return ollama(local, prompt, image)
+        return ollama(local, prompt, image, schema)
     try:
-        return _gemini(prompt, image=image, web=web)
+        return _gemini(prompt, image=image, web=web, schema=schema)
     except ProviderError as exc:
         if local and exc.status in (429, 503, 504):
-            return ollama(local, prompt, image)
+            return ollama(local, prompt, image, schema)
         raise
 
 
-def _gemini(prompt, *, image=None, web=False):
+def _gemini(prompt, *, image=None, web=False, schema=None):
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise ProviderError(
@@ -142,6 +144,11 @@ def _gemini(prompt, *, image=None, web=False):
     if image:
         parts.append({"inlineData": image})
     payload = {"contents": [{"role": "user", "parts": parts}]}
+    if schema:
+        payload["generationConfig"] = {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        }
     if web:
         payload["tools"] = [{"google_search": {}}]
     response = request_content(model, key, payload)
