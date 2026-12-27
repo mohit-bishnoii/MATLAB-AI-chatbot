@@ -45,6 +45,13 @@ def check():
             raise RuntimeError(
                 "Expected the MathWorks firewall troubleshooting reference"
             )
+        if rag_enabled:
+            text = answer["answer"].casefold()
+            if not (
+                ("allow" in text and "matlab" in text)
+                or ("public" in text and "private" in text)
+            ):
+                raise RuntimeError("No documented firewall remedy in the answer")
         print("Live chat and history passed.")
     finally:
         database.client.drop_database(name)

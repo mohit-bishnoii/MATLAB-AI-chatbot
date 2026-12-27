@@ -69,3 +69,24 @@ def test_duplicate_hits_cannot_outvote_cross_query_matches():
         consensus,
         repeat,
     ]
+
+
+def test_remedy_is_retrieved_only_from_matching_article():
+    from types import SimpleNamespace
+
+    from langchain_core.documents import Document
+
+    hit = Document(page_content="Connection failed", metadata={"source": "A"})
+    fix = Document(
+        page_content="### Try These Workarounds  \nRepair the connection",
+        metadata={"source": "A"},
+    )
+    unrelated = Document(
+        page_content="### Solution\nOther instructions", metadata={"source": "B"}
+    )
+    entries = [hit, fix, unrelated]
+    store = SimpleNamespace(
+        index_to_docstore_id=dict(enumerate(range(3))),
+        docstore=SimpleNamespace(search=entries.__getitem__),
+    )
+    assert list(rag.include_remedies(store, [hit])) == [hit, fix]

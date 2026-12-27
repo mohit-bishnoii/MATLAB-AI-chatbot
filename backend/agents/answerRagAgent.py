@@ -76,6 +76,31 @@ def reciprocal_rank_fusion(results, k=60):
     return [documents[key] for key in sorted(scores, key=scores.get, reverse=True)]
 
 
+def include_remedies(store, hits):
+    """MathWorks often separates a symptom from its fix under a generic heading."""
+    sources = {doc.metadata.get("source") for doc in hits} - {None, ""}
+    remedies = {}
+    for doc_id in store.index_to_docstore_id.values():
+        doc = store.docstore.search(doc_id)
+        source = doc.metadata.get("source")
+        if source not in sources:
+            continue
+        heading = doc.page_content.partition("\n")[0].lstrip("# ").strip().casefold()
+        if heading in {
+            "try these workarounds",
+            "solution",
+            "resolution",
+            "workaround",
+            "possible solutions",
+        }:
+            remedies.setdefault(source, doc)
+    for hit in hits:
+        yield hit
+        remedy = remedies.pop(hit.metadata.get("source"), None)
+        if remedy is not None:
+            yield remedy
+
+
 def AnswerRagAgent(query, k=6):
     if os.getenv("ENABLE_RAG", "").lower() not in ("1", "true", "yes"):
         return generate(
@@ -84,11 +109,12 @@ def AnswerRagAgent(query, k=6):
         )
     try:
         store = load_store()
+        searches = dict.fromkeys([query, *generate_search_queries(query)])
         results = [
-            list(unique_hits(store.similarity_search(q, k=k * 4)))[:k]
-            for q in generate_search_queries(query)
+            list(unique_hits(store.similarity_search(q, k=k * 4)))[:k] for q in searches
         ]
-        docs = reciprocal_rank_fusion(results)[:k]
+        ranked = reciprocal_rank_fusion(results)[:k]
+        docs = list(unique_hits(include_remedies(store, ranked)))
     except Exception as exc:
         raise ProviderError(
             "Documentation retrieval failed. Check the index, BGE model and requirements-rag.txt."
