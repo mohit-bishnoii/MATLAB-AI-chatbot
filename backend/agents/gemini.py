@@ -1,4 +1,4 @@
-"""Stateless Gemini requests with bounded retries and redacted errors."""
+"""Gemini with an optional loopback Ollama provider for non-search generation."""
 
 import math
 import os
@@ -86,10 +86,57 @@ def request_content(model, key, payload):
             ) from exc
 
 
+def ollama(model, prompt, image):
+    payload = {"model": model, "prompt": prompt, "stream": False}
+    if image:
+        payload["images"] = [image["data"]]
+    try:
+        with requests.Session() as session:
+            # Keep prompts on loopback even with an HTTP proxy configured.
+            session.trust_env = False
+            response = session.post(
+                "http://127.0.0.1:11434/api/generate",
+                json=payload,
+                timeout=(3, 90),
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            answer = response.json()["response"].strip()
+            if not answer:
+                raise ValueError()
+    except (
+        requests.RequestException,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ) as exc:
+        raise ProviderError(
+            "Ollama is unavailable or returned no answer. Start Ollama, pull OLLAMA_MODEL and use a vision model for images.",
+            503,
+        ) from exc
+    return {"answer": answer, "contributing_links": [], "model_provider": "Ollama"}
+
+
 def generate(prompt, *, image=None, web=False):
+    # A plain local completion cannot verify web sources.
+    local = os.getenv("OLLAMA_MODEL", "").strip() if not web else ""
+    if local and not os.getenv("GEMINI_API_KEY"):
+        return ollama(local, prompt, image)
+    try:
+        return _gemini(prompt, image=image, web=web)
+    except ProviderError as exc:
+        if local and exc.status in (429, 503, 504):
+            return ollama(local, prompt, image)
+        raise
+
+
+def _gemini(prompt, *, image=None, web=False):
     key = os.getenv("GEMINI_API_KEY")
     if not key:
-        raise ProviderError("Set GEMINI_API_KEY in backend/.env.")
+        raise ProviderError(
+            "Set GEMINI_API_KEY or configure OLLAMA_MODEL for local answers in backend/.env."
+        )
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     parts = [{"text": prompt}]
     if image:

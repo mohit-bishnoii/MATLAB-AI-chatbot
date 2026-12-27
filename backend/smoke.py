@@ -9,8 +9,12 @@ import database
 
 
 def check():
-    if sys.argv[1:] != ["--web"] and not os.getenv("GEMINI_API_KEY"):
-        raise SystemExit("Configure GEMINI_API_KEY in backend/.env first.")
+    if sys.argv[1:] != ["--web"] and not (
+        os.getenv("GEMINI_API_KEY") or os.getenv("OLLAMA_MODEL")
+    ):
+        raise SystemExit(
+            "Configure GEMINI_API_KEY or OLLAMA_MODEL in backend/.env first."
+        )
     database.client.admin.command("ping")
     name = "chat_smoke_" + uuid.uuid4().hex
     database.db = database.client[name]

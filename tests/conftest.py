@@ -23,7 +23,14 @@ def isolate(monkeypatch):
     monkeypatch.setenv("ADMIN_USERNAME", "root")
     monkeypatch.setenv("ADMIN_PASSWORD", "localtest")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
-    monkeypatch.delenv("ENABLE_RAG", raising=False)
+    for name in (
+        "ENABLE_RAG",
+        "RAG_EXPAND_QUERIES",
+        "RAG_INDEX",
+        "OLLAMA_MODEL",
+        "WIKIPEDIA_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(
         "requests.post", lambda *a, **kw: pytest.fail("Unexpected upstream call")
     )
