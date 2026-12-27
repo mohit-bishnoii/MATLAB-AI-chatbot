@@ -21,7 +21,7 @@ python -m pip install -r requirements.txt
 cp -n backend/.env.example backend/.env
 ```
 
-Set GEMINI_API_KEY in backend/.env and adjust MONGODB_URI if needed.
+For generated answers, set GEMINI_API_KEY or configure Ollama as described below. Adjust MONGODB_URI if needed.
 Choose a GEMINI_MODEL available to your key that supports generateContent and images. Google Search is optional. Set SECRET_KEY to a random private value shared
 across workers. Without it, sessions expire on server restart. Set both
 ADMIN_USERNAME and ADMIN_PASSWORD to enable admin login. Never commit .env.
@@ -43,10 +43,17 @@ for database connectivity and key presence. For another port, set PORT in
 backend/.env and export BACKEND_URL in the Streamlit shell.
 Use HTTPS if deploying beyond localhost. The built-in Flask server is for development.
 
+## Using the app without a Gemini key
+
+- In Web Search, try `readmatrix` or `Tell me about One Piece`. The app can show live MathWorks references and short Wikipedia overviews with source links. General Google results require Gemini with available search quota.
+- For generated answers and screenshot recognition, install [Ollama](https://ollama.com/download/mac), open the app, then run `ollama pull gemma3:4b`. Set `OLLAMA_MODEL=gemma3:4b` in backend/.env and restart Flask. Leave `GEMINI_API_KEY=` blank and unset it in your shell to use only Ollama for generation. Web Search still contacts external sites.
+- With both configured, Gemini is tried first. For non-search generation, Ollama can take over on a rate limit, timeout or temporary provider outage. The local model can be slower and answer differently. Use a vision-capable model for screenshots.
+- Set `WIKIPEDIA_ENABLED=false` to disable external encyclopedia lookups. Include the subject in each general web question.
+
 ## Features and data
 
 - MATLAB Troubleshooting uses Gemini by default. Enable documentation retrieval below for local citations.
-- Web Search checks live MathWorks references and topic guides first. Try “How do I plot two y axes?” without a Google Search quota. Google remains a fallback for unmatched requests.
+- Web Search can check MathWorks references, Wikipedia overviews and MathWorks topic guides. Try “How do I plot two y axes?” without a Google Search quota. Google remains a fallback for unmatched requests.
 - Image troubleshooting sends a PNG or JPEG to Gemini and submits the extracted question to the selected chat.
 - Autocomplete runs on demand. Chat history and answers persist in MongoDB. Admins can export sensitive logs, so restrict that role.
 - Sessions last eight hours. Reloading Streamlit can require login. External API clients must send the token from /auth or /signup as an Authorization bearer token. Admin login uses /auth with admin set to true. The legacy Q&A endpoints are admin-only.
@@ -59,8 +66,10 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 ```
 
 Set ENABLE_RAG=true and restart Flask. A distinctive match to a bundled article
-can use its text directly. Other questions use one vector search by default.
-Set RAG_EXPAND_QUERIES=true to opt into slower multi-query vector search.
+can use its text directly. Other questions start with one vector search. If the model reports insufficient evidence,
+the app retries with expanded queries. Set RAG_EXPAND_QUERIES=true to start with the deeper search.
+If no supporting passage is identified, the app labels model guidance and omits source links.
+Chat messages never update the documentation index.
 The first vector search downloads
 BAAI/bge-base-en-v1.5 and uses CPU. Allow time and disk space for PyTorch
 and model files. The bundled FAISS data covers a subset of MathWorks
