@@ -1,399 +1,321 @@
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-from pymongo import MongoClient
-from dotenv import load_dotenv
-from datetime import datetime
-import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
 import os
-from bson import ObjectId
-from bson.objectid import ObjectId
-import random
-import string
+import secrets
 import uuid
-from main import run_qna_workflow
-from agents.imageQueryAgent import generate_query_from_image
 
-load_dotenv()
-MONGODB_URI = os.getenv("MONGODB_URI")
+from bson import ObjectId
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify, g, abort
+from itsdangerous import URLSafeTimedSerializer, BadSignature
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from werkzeug.exceptions import HTTPException
+from werkzeug.security import check_password_hash, generate_password_hash
 
-# -------------------- Initialize Flask App --------------------
-app = Flask(__name__)
-CORS(app)  # Enable CORS for frontend-backend communication
-
-# -------------------- Connect to MongoDB --------------------
-try:
-    client = MongoClient(MONGODB_URI)
-    client.admin.command('ping')
-    print("✅ MongoDB connection successful!")
-except Exception as e:
-    print("❌ MongoDB connection failed:", e)
-    raise e
-
-db = client["troubleshooter"]
-user_collection = db["user"]
-global_collection = db["qna"]
-user_credentials_collection = db["user_credentials"]
-
-# -------------------- Routes --------------------
-
-@app.route("/ask", methods=["POST"])
-def ask_question():
-    data = request.json
-    user_id = data.get("user_id")
-    chat_id = data.get("chat_id")
-    question = data.get("question")
-    mode = data.get("mode", "Web Search")
-    timestamp = datetime.utcnow()
-
-    answer = run_qna_workflow(question)
-    ques_id = str(uuid.uuid4())
-
-    chat_entry = {
-        "ques_id": ques_id,
-        "question": question,
-        "answer": answer,
-        "mode": mode,
-        "timestamp": timestamp
-    }
-
-
-    # Find the user, or initialize if not found
-    user_doc = user_collection.find_one({"user_id": user_id})
-
-    if not user_doc:
-        # If the user does not exist, initialize their document
-        user_collection.insert_one({
-            "user_id": user_id,
-            "chat_history": []  # Empty chat history for new user
-        })
-        user_doc = {"chat_history": []}  # Initialize chat history for new user
-
-    chat_history = user_doc.get("chat_history", [])
-
-    chat_found = False
-    for chat in chat_history:
-        if chat["chat_id"] == chat_id:
-            chat["messages"].append(chat_entry)
-            chat_found = True
-            break
-
-    if not chat_found:
-        # Create a new chat if no chat with the given chat_id exists
-        chat_name = "Welcome Chat"  # You can replace this with any default or generated chat name
-        chat_history.append({
-            "chat_id": chat_id,
-            "chat_name": chat_name,
-            "messages": [chat_entry]
-        })
-
-    # Update the user document with the new chat history
-    user_collection.update_one(
-        {"user_id": user_id},
-        {"$set": {"chat_history": chat_history}}
-    )
-
-    return jsonify({"status": "success", "answer": answer, "questionId": ques_id})
-
-
-
-# Get all chats of a user
-
-@app.route("/user/chats/<user_id>", methods=["GET"])
-def get_user_chats(user_id):
-    user_doc = user_collection.find_one({"user_id": user_id}, {"_id": 0, "chat_history": 1})
-    if not user_doc or "chat_history" not in user_doc:
-        return jsonify({"chats": []})
-
-    chat_history = user_doc["chat_history"]
-    chat_list = [{"chat_name": chat["chat_name"], "chat_id": chat["chat_id"]} for chat in chat_history]
-
-    return jsonify({"chats": chat_list})
-
-
-# get a specific chat
-
-def convert_object_ids(obj):
-    if isinstance(obj, list):
-        return [convert_object_ids(item) for item in obj]
-    elif isinstance(obj, dict):
-        return {key: convert_object_ids(value) for key, value in obj.items()}
-    elif isinstance(obj, ObjectId):
-        return str(obj)
-    return obj
-
-@app.route("/user/chat/<user_id>/<chat_id>", methods=["GET"])
-def get_chat_by_id(user_id, chat_id):
-    try:
-        user_doc = user_collection.find_one({"user_id": user_id}, {"_id": 0, "chat_history": 1})
-        if not user_doc or "chat_history" not in user_doc:
-            return jsonify({"error": "User or chat history not found"}), 404
-
-        for chat in user_doc["chat_history"]:
-            if chat.get("chat_id") == chat_id:
-                chat_cleaned = convert_object_ids(chat)
-                return jsonify({
-                    "chat_id": chat_cleaned.get("chat_id"),
-                    "chat_name": chat_cleaned.get("chat_name"),
-                    "messages": chat_cleaned.get("messages", [])
-                })
-
-        return jsonify({"error": "Chat not found"}), 404
-
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": "Internal server error", "details": str(e)}), 500
-
-
-# Create a new chat for a user
-
-@app.route("/create-chat", methods=["POST"])
-def create_new_chat():
-    data = request.get_json()
-    user_id = data.get("user_id")
-    chat_name = data.get("chat_name", "Welcome Chat")
-    chat_id = str(uuid.uuid4())
-
-    user_doc = user_collection.find_one({"user_id": user_id})
-    if not user_doc:
-        return jsonify({"error": "User not found"}), 404
-
-    new_chat = {
-        "chat_id": chat_id,
-        "chat_name": chat_name,
-        "messages": []
-    }
-
-    user_collection.update_one(
-        {"user_id": user_id},
-        {"$push": {"chat_history": new_chat}}
-    )
-
-    return jsonify({"chat_id": chat_id, "chat_name": chat_name})
-
-
-# delete a chat for a user
-
-@app.route("/delete-chat", methods=["POST"])
-def delete_chat():
-    data = request.get_json()
-    user_id = data.get("user_id")
-    chat_id = data.get("chat_id")
-
-    user_collection.update_one(
-        {"user_id": user_id},
-        {"$pull": {"chat_history": {"chat_id": chat_id}}}
-    )
-
-    return jsonify({"status": "success"})
-
-
-
-# ----------------------------------------------------------
-
-@app.route("/history/<user_id>", methods=["GET"])
-def get_user_history(user_id):
-    history = list(user_collection.find({"user_id": user_id}, {"_id": 0}))
-    return jsonify(history)
-
-@app.route("/qna/<ques_id>", methods=["GET"])
-def get_answer_by_ques_id(ques_id):
-    result = global_collection.find_one({"ques_id": ques_id}, {"_id": 0})
-    if not result:
-        return jsonify({"error": "Question ID not found"}), 404
-    return jsonify(result)
-
-@app.route("/user/questions/<user_id>", methods=["GET"])
-def get_user_questions(user_id):
-    user_doc = user_collection.find_one({"user_id": user_id}, {"_id": 0, "chat_history.question": 1})
-    
-    if not user_doc or "chat_history" not in user_doc:
-        return jsonify({"error": "No history found for this user"}), 404
-
-    questions = [entry["question"] for entry in user_doc["chat_history"] if "question" in entry]
-    return jsonify({"user_id": user_id, "questions": questions})
-
-
-# -------------------- User Authentication --------------------
-
-@app.route("/auth", methods=["POST"])
-def authenticate_user():
-    data = request.get_json()
-    username = data.get("username")
-    password = data.get("password")
-
-    user = user_credentials_collection.find_one({"username": username, "password": password})
-    if user:
-        return jsonify({"status": "success", "user_id": user["user_id"]})
-    return jsonify({"status": "failure", "message": "Invalid credentials"}), 401
-
-@app.route("/signup", methods=["POST"])
-def signup_user():
-    data = request.get_json()
-    username = data.get("username")
-    password = data.get("password")
-
-    if not username or not password:
-        return jsonify({"status": "failure", "message": "Username and password required"}), 400
-
-    # Check if username already exists
-    existing_user = user_credentials_collection.find_one({"username": username})
-    if existing_user:
-        return jsonify({"status": "failure", "message": "Username already exists"}), 409
-
-    # Create new user with a unique user_id
-    user_id = hashlib.sha256(f"{username}:{password}".encode()).hexdigest()
-
-    # Insert the user into the user_credentials collection
-    user_credentials_collection.insert_one({
-        "username": username,
-        "password": password,
-        "user_id": user_id
-    })
-
-    # Create the initial user document in the users collection with an initial chat ("Welcome Chat")
-    chat_id = str(uuid.uuid4())  # New chat ID
-    chat_name = "Welcome Chat"  # First chat for the user
-
-    user_collection.insert_one({
-        "user_id": user_id,
-        "chat_history": [
-            {
-                "chat_id": chat_id,
-                "chat_name": chat_name,
-                "messages": []  # Empty messages for the welcome chat
-            }
-        ]
-    })
-
-    return jsonify({"status": "success", "user_id": user_id})
-
-
-
-
-
-# ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-# route to get answer using question object id 
-@app.route('/get-answer', methods=['GET'])
-def get_answer_by_object_id():
-    object_id = request.args.get("objectId")
-    if not object_id:
-        return jsonify({"error": "Missing objectId"}), 400
-
-    result = global_collection.find_one({"_id": ObjectId(object_id)}, {"_id": 0})
-    if not result:
-        return jsonify({"error": "Object ID not found"}), 404
-
-    return jsonify(result)
-
-
-# endpoint to add question and answer to the database
-def generate_ques_id(length=24):
-    return ''.join(random.choices(string.ascii_lowercase + string.digits, k=length))
-
-@app.route('/add-qna', methods=['POST'])
-def add_qna():
-    # Get the input data (question and answer)
-    data = request.json
-    question = data.get('question')
-    answer = data.get('answer')
-
-    if not question or not answer:
-        return jsonify({"error": "Missing question or answer"}), 400
-
-    # Generate random ques_id
-    ques_id = generate_ques_id()
-
-    # Insert the new Q&A entry into the database
-    new_qna = {
-        "question": question,
-        "answer": answer,
-        "ques_id": ques_id
-    }
-
-    result = global_collection.insert_one(new_qna)
-
-    # Return the ObjectId of the newly created document
-    return jsonify({"objectId": str(result.inserted_id), "ques_id": ques_id}), 201
-
-
-# ---------------Suggestion Generation------------------
 from agents.autocompleteAgent import get_matlab_suggestions
+from agents.gemini import ProviderError
+from agents.imageQueryAgent import generate_query_from_image
+from main import run_qna_workflow
 
-@app.route("/suggest", methods=["GET"])
-def suggest():
-    query = request.args.get("q", "")
-    # print("Query:", query)  # Debugging line to check the query value
-    if not query:
-        return jsonify(suggestions=[])
-    
-    suggestions = get_matlab_suggestions(query)
-    return jsonify(suggestions=suggestions)
-
-
-
-@app.route('/image-to-query', methods=['POST'])
-def image_to_query():
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file uploaded'}), 400
-
-    file = request.files['file']
-    image_bytes = file.read()
-
-    query = generate_query_from_image(image_bytes)
-    
-    if query.startswith("❌ Error"):
-        return jsonify({'error': query}), 500
-    
-    return jsonify({'query': query})
+load_dotenv(Path(__file__).with_name(".env"))
+app = Flask(__name__)
+app.config.update(
+    MAX_CONTENT_LENGTH=9 * 1024 * 1024,
+    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+)
+client = MongoClient(
+    os.getenv("MONGODB_URI") or "mongodb://127.0.0.1:27017",
+    serverSelectionTimeoutMS=4000,
+    connect=False,
+)
+db = client["troubleshooter"]
 
 
-# 1) List all users for admin
-@app.route("/admin/users", methods=["GET"])
-def get_all_users():
+def field(name, limit=100, default=None, strip=True):
+    value = g.data.get(name, default)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        abort(400, f"Invalid or missing {name}.")
+    return value.strip() if strip else value
+
+
+def signer():
+    return URLSafeTimedSerializer(app.secret_key, salt="chat-session")
+
+
+@app.before_request
+def authorize():
+    g.data = {}
+    if request.method == "POST" and request.endpoint != "image_to_query":
+        g.data = request.get_json(silent=True)
+        if not isinstance(g.data, dict):
+            abort(400, "Expected a JSON object.")
+    if request.endpoint in (None, "authenticate_user", "signup_user", "health"):
+        return
+    token = request.headers.get("Authorization", "")
+    if not token.startswith("Bearer "):
+        abort(401)
     try:
-        users_cursor = user_credentials_collection.find({}, {"_id": 0, "user_id": 1, "username": 1})
-        users = list(users_cursor)
-        return jsonify({"users": users})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        g.uid, g.admin = signer().loads(token[7:], max_age=28800)
+    except BadSignature:
+        abort(401)
+    if (
+        request.endpoint in {"users", "logs", "add_qna", "get_answer", "get_qna"}
+        and not g.admin
+    ):
+        abort(403)
+    uid = (request.view_args or {}).get("user_id", g.data.get("user_id", g.uid))
+    if not g.admin and uid != g.uid:
+        abort(403)
 
 
+@app.errorhandler(HTTPException)
+def http_error(exc):
+    return jsonify(error=exc.description, message=exc.description), exc.code
 
-# 2) Dump raw user_collection for admin download
-@app.route("/admin/raw_logs", methods=["GET"])
-def get_raw_logs():
+
+@app.errorhandler(PyMongoError)
+def database_error(exc):
+    return jsonify(error="Database unavailable. Check MongoDB and its indexes."), 503
+
+
+@app.errorhandler(ProviderError)
+def ai_error(exc):
+    return jsonify(error=str(exc)), 502
+
+
+@app.get("/health")
+def health():
+    db.command("ping")
+    return jsonify(database="ok", gemini_configured=bool(os.getenv("GEMINI_API_KEY")))
+
+
+def session(uid, admin=False):
+    return jsonify(
+        status="success",
+        user_id=uid,
+        is_admin=admin,
+        token=signer().dumps([uid, admin]),
+    )
+
+
+def new_chat(name="Welcome Chat"):
+    return {"chat_id": str(uuid.uuid4()), "chat_name": name, "messages": []}
+
+
+def ensure_history(uid):
+    db.user.update_one(
+        {"user_id": uid}, {"$setOnInsert": {"chat_history": [new_chat()]}}, upsert=True
+    )
+
+
+@app.post("/signup")
+def signup_user():
+    name = field("username")
+    password = field("password", 1024, strip=False)
+    uid = str(uuid.uuid4())
+    db.user_credentials.create_index("username", unique=True)
+    db.user.create_index("user_id", unique=True)
     try:
-        users_cursor = user_collection.find({}, {"_id": 0})
-        users = list(users_cursor)
-        return jsonify(users)
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-#3 Return full chat_history for one user ———
-@app.route("/hist/<user_id>", methods=["GET"])
-def get_user_history_chat(user_id):
-    """
-    Returns JSON array of documents matching user_id, e.g.
-      [ { user_id, chat_history: [ { chat_id, chat_name, messages: […] }, … ] } ]
-    """
-    try:
-        # find all docs for this user (should normally be one)
-        docs = list(
-            user_collection.find(
-                {"user_id": user_id},
-                {"_id": 0, "user_id": 1, "chat_history": 1}
-            )
+        db.user_credentials.insert_one(
+            {
+                "username": name,
+                "user_id": uid,
+                "password_hash": generate_password_hash(password),
+            }
         )
-        return jsonify(docs)
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except DuplicateKeyError:
+        abort(409, "Username already exists.")
+    ensure_history(uid)
+    return session(uid)
 
 
+@app.post("/auth")
+def authenticate_user():
+    name = field("username")
+    password = field("password", 1024, strip=False)
+    if g.data.get("admin") is True:
+        secret = os.getenv("ADMIN_PASSWORD")
+        if (
+            secret
+            and name == os.getenv("ADMIN_USERNAME")
+            and secrets.compare_digest(password.encode(), secret.encode())
+        ):
+            return session("admin", True)
+        abort(401, "Invalid admin credentials.")
+    user = db.user_credentials.find_one({"username": name})
+    if not user:
+        abort(401, "Invalid credentials.")
+    if user.get("password_hash"):
+        valid = check_password_hash(user["password_hash"], password)
+    else:
+        valid = isinstance(user.get("password"), str) and secrets.compare_digest(
+            password.encode(), user["password"].encode()
+        )
+        if valid:
+            db.user_credentials.update_one(
+                {"_id": user["_id"]},
+                {
+                    "$set": {"password_hash": generate_password_hash(password)},
+                    "$unset": {"password": ""},
+                },
+            )
+    if not valid:
+        abort(401, "Invalid credentials.")
+    ensure_history(user["user_id"])
+    return session(user["user_id"])
 
 
-# -------------------- Run App --------------------
+def history(uid):
+    return db.user.find_one(
+        {"user_id": uid}, {"_id": 0, "chat_history": 1, "user_id": 1}
+    )
+
+
+def find_chat(uid, cid):
+    for chat in (history(uid) or {}).get("chat_history", []):
+        if chat.get("chat_id") == cid:
+            return chat
+    abort(404, "Chat not found.")
+
+
+@app.get("/user/chats/<user_id>")
+def chats(user_id):
+    return jsonify(
+        chats=[
+            {"chat_id": c["chat_id"], "chat_name": c.get("chat_name", "Chat")}
+            for c in (history(user_id) or {}).get("chat_history", [])
+            if c.get("chat_id")
+        ]
+    )
+
+
+@app.get("/user/chat/<user_id>/<chat_id>")
+def get_chat(user_id, chat_id):
+    return jsonify(find_chat(user_id, chat_id))
+
+
+@app.post("/create-chat")
+def create_chat():
+    chat = new_chat(field("chat_name", default="Welcome Chat"))
+    if not db.user.update_one(
+        {"user_id": g.uid}, {"$push": {"chat_history": chat}}
+    ).matched_count:
+        abort(404)
+    return jsonify(chat)
+
+
+@app.post("/delete-chat")
+def delete_chat():
+    if not db.user.update_one(
+        {"user_id": g.uid}, {"$pull": {"chat_history": {"chat_id": field("chat_id")}}}
+    ).modified_count:
+        abort(404, "Chat not found.")
+    return jsonify(status="success")
+
+
+@app.post("/ask")
+def ask_question():
+    question = field("question", 16000)
+    cid = field("chat_id")
+    mode = field("mode", default="MATLAB Troubleshooting")
+    if mode not in ("Web Search", "MATLAB Troubleshooting"):
+        abort(400, "Unknown mode.")
+    chat = find_chat(g.uid, cid)
+    answer = run_qna_workflow(question, chat.get("messages", []), mode)
+    qid = str(uuid.uuid4())
+    entry = dict(
+        ques_id=qid,
+        question=question,
+        answer=answer,
+        mode=mode,
+        timestamp=datetime.now(timezone.utc),
+    )
+    result = db.user.update_one(
+        {"user_id": g.uid, "chat_history.chat_id": cid},
+        {"$push": {"chat_history.$.messages": entry}},
+    )
+    if not result.matched_count:
+        abort(404, "Chat was deleted.")
+    return jsonify(status="success", answer=answer, questionId=qid)
+
+
+@app.get("/history/<user_id>")
+@app.get("/hist/<user_id>")
+def get_history(user_id):
+    doc = history(user_id)
+    return jsonify([doc] if doc else [])
+
+
+@app.get("/user/questions/<user_id>")
+def questions(user_id):
+    return jsonify(
+        user_id=user_id,
+        questions=[
+            m["question"]
+            for c in (history(user_id) or {}).get("chat_history", [])
+            for m in c.get("messages", [])
+            if "question" in m
+        ],
+    )
+
+
+@app.get("/admin/users")
+def users():
+    return jsonify(
+        users=list(
+            db.user_credentials.find({}, {"_id": 0, "user_id": 1, "username": 1})
+        )
+    )
+
+
+@app.get("/admin/raw_logs")
+def logs():
+    return jsonify(list(db.user.find({}, {"_id": 0, "user_id": 1, "chat_history": 1})))
+
+
+@app.get("/qna/<ques_id>")
+def get_qna(ques_id):
+    return jsonify(db.qna.find_one({"ques_id": ques_id}, {"_id": 0}) or abort(404))
+
+
+@app.get("/get-answer")
+def get_answer():
+    oid = request.args.get("objectId")
+    if not ObjectId.is_valid(oid):
+        abort(400, "Invalid objectId.")
+    return jsonify(db.qna.find_one({"_id": ObjectId(oid)}, {"_id": 0}) or abort(404))
+
+
+@app.post("/add-qna")
+def add_qna():
+    answer = g.data.get("answer")
+    if not isinstance(answer, (dict, str)) or not answer:
+        abort(400)
+    qid = str(uuid.uuid4())
+    result = db.qna.insert_one(
+        dict(question=field("question", 16000), answer=answer, ques_id=qid)
+    )
+    return jsonify(objectId=str(result.inserted_id), ques_id=qid), 201
+
+
+@app.get("/suggest")
+def suggest():
+    query = request.args.get("q", "").strip()
+    if len(query) > 500:
+        abort(400)
+    return jsonify(suggestions=get_matlab_suggestions(query) if query else [])
+
+
+@app.post("/image-to-query")
+def image_to_query():
+    if "file" not in request.files:
+        abort(400, "Image required.")
+    try:
+        return jsonify(query=generate_query_from_image(request.files["file"].read()))
+    except ValueError as exc:
+        abort(400, str(exc))
+
+
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(port=int(os.getenv("PORT", "5000")))
