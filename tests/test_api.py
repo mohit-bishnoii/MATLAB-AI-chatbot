@@ -93,7 +93,7 @@ def test_context_and_web(model):
     q = "Help fix MyVar in MATLAB"
     ask(cid, q)
     ask(cid, q)
-    assert len(model) == 2
+    assert len(model) == 1
     ask(cid, "What next?")
     assert q in model[-1]["contents"][0]["parts"][0]["text"]
     other = client.post("/create-chat", json={}).json["chat_id"]

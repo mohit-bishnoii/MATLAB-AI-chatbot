@@ -90,3 +90,50 @@ def test_remedy_is_retrieved_only_from_matching_article():
         docstore=SimpleNamespace(search=entries.__getitem__),
     )
     assert list(rag.include_remedies(store, [hit])) == [hit, fix]
+
+
+def test_direct_article_uses_one_request_and_includes_remedy(model, monkeypatch):
+    pytest.importorskip("langchain_community")
+    from main import run_qna_workflow
+
+    monkeypatch.setenv("ENABLE_RAG", "true")
+    monkeypatch.setenv("RAG_INDEX", "bundled")
+    monkeypatch.delenv("RAG_EXPAND_QUERIES", raising=False)
+    monkeypatch.setattr(rag, "load_store", lambda: pytest.fail("Unnecessary BGE load"))
+    question = "How do I troubleshoot a firewall blocking the Simulink Real-Time target computer connection?"
+    answer = run_qna_workflow(question)
+    assert len(model) == 1
+    prompt = model[0]["contents"][0]["parts"][0]["text"]
+    assert prompt.count("Resolve this issue by allowing MATLAB") == 1
+    assert question in prompt
+    assert len(answer["contributing_links"]) == 1
+    assert answer["contributing_links"][0].endswith("through-firewall.html")
+    assert not rag.match_article("Simulink Real-Time target", 6)
+
+
+def test_local_index_uses_one_search_unless_expansion_requested(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def search(q, k):
+        calls.append(q)
+        return []
+
+    store = SimpleNamespace(similarity_search=search, index_to_docstore_id={})
+    monkeypatch.setenv("RAG_INDEX", "local")
+    monkeypatch.setattr(rag, "load_store", lambda: store)
+    monkeypatch.setattr(rag, "generate_search_queries", lambda q: ["more", "more"])
+    monkeypatch.delenv("RAG_EXPAND_QUERIES", raising=False)
+    rag.retrieve("original", "firewall connection", 6)
+    assert calls == ["original"]
+    monkeypatch.setenv("RAG_EXPAND_QUERIES", "true")
+    rag.retrieve("original", "firewall connection", 6)
+    assert calls == ["original", "original", "more"]
+
+
+def test_article_cache_verifies_bytes_before_loading(tmp_path):
+    path = tmp_path / "index.pkl"
+    path.write_bytes(b"untrusted")
+    with pytest.raises(ValueError, match="Unexpected bundled index"):
+        rag.articles(path)

@@ -1,3 +1,4 @@
+import re
 from typing import TypedDict
 
 from agents.answerQnaAgent import AnswerQnaAgent
@@ -22,6 +23,8 @@ def route(state):
         return "web"
     if state["cached"]:
         return "reuse"
+    if re.search(r"\b(matlab|simulink|speedgoat)\b", state["question"], re.IGNORECASE):
+        return "matlab"
     return "matlab" if isQueryRelevantAgent(state["prompt"]) else "general"
 
 
@@ -29,7 +32,9 @@ workflow = StateGraph(State)
 workflow.add_conditional_edges(START, route, ["web", "reuse", "matlab", "general"])
 workflow.add_node("web", lambda s: {"result": search(s["prompt"], s["question"])})
 workflow.add_node("reuse", lambda s: {"result": AnswerQnaAgent(s["cached"])})
-workflow.add_node("matlab", lambda s: {"result": AnswerRagAgent(s["prompt"])})
+workflow.add_node(
+    "matlab", lambda s: {"result": AnswerRagAgent(s["prompt"], question=s["question"])}
+)
 workflow.add_node("general", lambda s: {"result": InitialAnsweringAgent(s["prompt"])})
 for node in ("web", "reuse", "matlab", "general"):
     workflow.add_edge(node, END)
