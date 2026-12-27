@@ -1,2 +1,8 @@
 venv
 .env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+backend/local_index/
