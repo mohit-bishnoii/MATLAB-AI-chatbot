@@ -22,10 +22,16 @@ def check():
             raise RuntimeError(signup.json)
         uid = signup.json["user_id"]
         client.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + signup.json["token"]
-        if "--features" in sys.argv:
-            from check_features import check_features
+        if any(flag in sys.argv for flag in ("--features", "--web", "--image")):
+            from check_features import check_features, check_image, check_web
 
-            check_features(client, uid)
+            if "--features" in sys.argv:
+                check_features(client, uid)
+            else:
+                if "--web" in sys.argv:
+                    check_web(client, uid)
+                if "--image" in sys.argv:
+                    check_image(client, uid)
             return
         cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
         rag_enabled = os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")

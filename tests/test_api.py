@@ -195,3 +195,24 @@ def test_web_requires_grounding_and_retries_short_limit(monkeypatch):
     with pytest.raises(gemini.ProviderError, match="no verifiable sources"):
         gemini.generate("search", web=True)
     assert delays == [3]
+
+
+def test_quota_metadata_is_redacted():
+    from unittest.mock import Mock
+
+    from agents.gemini import quota_info
+
+    response = Mock()
+    response.json.return_value = {
+        "error": {
+            "message": "private",
+            "details": [
+                {"violations": [{"quotaId": "RequestsPerMinutePerProject"}]},
+                {
+                    "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                    "retryDelay": "32.1s",
+                },
+            ],
+        }
+    }
+    assert quota_info(response) == ("per-minute", 33)

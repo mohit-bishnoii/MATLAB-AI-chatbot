@@ -1,5 +1,6 @@
 """Stateless Gemini requests with bounded retries and redacted errors."""
 
+import math
 import os
 import time
 from urllib.parse import urlsplit
@@ -11,6 +12,26 @@ class ProviderError(Exception):
     def __init__(self, message, status=502):
         super().__init__(message)
         self.status = status
+
+
+def quota_info(response):
+    """Extract only a wait time and quota category. Never expose raw provider messages."""
+    seconds = None
+    scope = "request"
+    try:
+        details = response.json()["error"].get("details", [])
+        for item in details:
+            if item.get("@type", "").endswith("RetryInfo"):
+                seconds = math.ceil(float(item["retryDelay"].removesuffix("s")))
+            for violation in item.get("violations", []):
+                name = violation.get("quotaId", "").lower()
+                if "perday" in name:
+                    scope = "daily"
+                elif "perminute" in name and scope != "daily":
+                    scope = "per-minute"
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        pass
+    return scope, seconds
 
 
 def request_content(model, key, payload):
@@ -28,16 +49,26 @@ def request_content(model, key, payload):
         except requests.HTTPError as exc:
             code = response.status_code
             delay = response.headers.get("Retry-After", "")
-            if not attempt and code in (429, 502, 503, 504):
+            scope, suggested = (
+                quota_info(response) if code == 429 else ("request", None)
+            )
+            if not attempt and code in (429, 502, 503, 504) and scope != "daily":
                 seconds = int(delay) if delay.isdecimal() and len(delay) < 5 else None
+                if seconds is None and code == 429:
+                    seconds = suggested
                 if seconds is None and code != 429:
                     seconds = 2
-                if seconds is not None and seconds <= 8:
+                if seconds is not None and 0 <= seconds <= 8:
                     time.sleep(seconds)
                     continue
             if code == 429:
                 raise ProviderError(
-                    "Gemini request limit reached (429). Wait before retrying or check your model quota.",
+                    f"Gemini {scope} limit reached (429). "
+                    + (
+                        f"Retry in {suggested} seconds."
+                        if suggested and suggested > 0 and scope != "daily"
+                        else "Check your model quota before retrying."
+                    ),
                     429,
                 ) from exc
             if code >= 500:
