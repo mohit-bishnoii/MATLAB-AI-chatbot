@@ -47,7 +47,7 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 ## Features and data
 
 - MATLAB Troubleshooting uses Gemini by default. Enable documentation retrieval below for local citations.
-- Web Search requests Google grounding. Sources appear when the provider returns links.
+- Web Search uses Google grounding and links. If unavailable, a labeled MathWorks lookup can still provide named function references.
 - Image troubleshooting sends a PNG or JPEG to Gemini and submits the extracted question to the selected chat.
 - Autocomplete runs on demand. Chat history and answers persist in MongoDB. Admins can export sensitive logs, so restrict that role.
 - Sessions last eight hours. Reloading Streamlit can require login. External API clients must send the token from /auth or /signup as an Authorization bearer token. Admin login uses /auth with admin set to true. The legacy Q&A endpoints are admin-only.
@@ -83,6 +83,6 @@ For a live check, run `.venv/bin/python backend/smoke.py` against a development
 MongoDB server where the account may create and drop a temporary database.
 It sends a sample MATLAB question to Gemini, which may incur charges, verifies
 the stored reply, checks for citations when retrieval is enabled and removes
-only the uniquely named test database. It does not start Streamlit.
+only the uniquely named test database. It does not start Streamlit. Use --image and --web for separate live checks. See [the guide](GUIDE.md) for the verification sequence.
 
 [Original examples](results/) · [Original UI diagram](Frontend_UI.jpg) · [Original backend diagram](Backend.jpg)

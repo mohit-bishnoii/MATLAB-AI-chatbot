@@ -80,13 +80,15 @@ flowchart TD
     E --> F[Check session and owned chat]
     F --> G[LangGraph router]
     G -->|Web| H[Google Search grounding]
+    H -->|Unavailable for named function| W[MathWorks reference lookup]
+    W --> O
     G -->|Immediate repeat| I[Reuse last answer]
     G -->|General| J[Short response]
     G -->|MATLAB| K{Retrieval enabled}
     K -->|Yes| L[BGE and FAISS]
     L --> M[Gemini with excerpts]
     K -->|No| N[Direct Gemini answer]
-    H --> O[Store answer and links]
+    H -->|Grounded answer| O[Store answer and links]
     I --> O
     J --> O
     M --> O
@@ -105,7 +107,7 @@ flowchart TD
 
 [main.py](backend/main.py) builds a prompt from the current question and up to five previous turns in this chat. Each old question is capped at 2,000 characters and each old answer at 3,000. No global conversation is shared between users.
 
-1. Web Search goes directly to the Gemini Google Search tool. The provider returns the answer and grounding metadata. Source buttons come from that metadata. The app rejects a Web Search answer without HTTPS source links, so an unverified response cannot be stored as a successful search.
+1. Web Search goes directly to the Gemini Google Search tool. The provider returns the answer and grounding metadata. Source buttons come from that metadata. The app rejects a Google answer without HTTPS source links. If Google fails, [web_search.py](backend/agents/web_search.py) checks the current question for known MATLAB built-ins using the Pygments MATLAB lexer. It tries up to two named functions at the fixed MathWorks reference site. Only recognized names are sent to that site. If the page title matches, it returns a labeled reference card with the purpose, syntax and release when available. It can also show a CSV example for a documented single-filename reader. This fallback is limited to function references. It cannot answer arbitrary web queries or reproduce the full behavior of Google Search. If neither source works, the UI surfaces the error without saving a fabricated answer.
 2. For an immediate repeat of at least 20 characters in the same troubleshooting mode, qnaDbAgents.py and answerQnaAgent.py can return the last successful answer. Exact case matters for MATLAB identifiers. This is separate from the old shared qnaDB files.
 3. For other questions, decisionAgents.py asks Gemini whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
 4. For MATLAB queries, answerRagAgent.py answers directly when retrieval is off. When enabled it fetches excerpts before generating an answer.
@@ -172,14 +174,15 @@ From the repository root with the virtual environment active, run
 ```bash
 python -m pip check
 python -m pytest -q
-python backend/smoke.py
-# Separate the request bursts on a rate-limited key.
+python backend/smoke.py --web
 python -c "import time; time.sleep(65)"
-python backend/smoke.py --features
+python backend/smoke.py
+python -c "import time; time.sleep(65)"
+python backend/smoke.py --image
 ```
 
-The first two commands need no Gemini key. The automated suite uses simulated provider responses and MongoDB, and the Streamlit tests talk to a local Flask server. The two smoke commands use real Gemini requests and a running MongoDB server. They create and remove a uniquely named test database, so use a development connection with the corresponding permissions. Gemini and Search usage may incur charges.
+The first two commands need no Gemini key. The automated suite uses simulated provider responses and MongoDB, and the Streamlit tests talk to a local Flask server. The three smoke commands use real Gemini requests and a running MongoDB server. They create and remove a uniquely named test database, so use a development connection with the corresponding permissions. Gemini and Search usage may incur charges.
 
-The first smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The second uses a window from the original screenshot under results, verifies the target name, requests troubleshooting, and separately checks a web answer and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). Both cases compare the stored chat with the returned answer.
+The web check reports which provider answered and verifies the answer and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). The plain smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The image check uses the Simulink window from the original screenshot under results, verifies the target name and requests troubleshooting. All three compare the stored chat with the returned answer. The pauses separate bursts of requests on rate-limited keys. They cannot reset a daily quota. Use `--features` to run the image and web checks together when capacity allows.
 
 The Flask development server is intended for local use. Before public deployment, plan for HTTPS, rate limits, access controls, backups and retention of prompts and chat logs. Gemini receives question context and uploaded images. Web Search can send queries to Google. Avoid entering secrets.

@@ -60,7 +60,7 @@ def lookup(question):
     for word in named_functions(question):
         url = f"https://www.mathworks.com/help/matlab/ref/{word.lower()}.html"
         try:
-            response = requests.get(url, timeout=(4, 10), allow_redirects=False)
+            response = requests.get(url, timeout=(12, 15), allow_redirects=False)
         except requests.RequestException:
             continue
         if response.status_code != 200:
