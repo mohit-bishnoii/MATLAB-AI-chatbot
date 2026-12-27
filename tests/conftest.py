@@ -1,0 +1,54 @@
+from pathlib import Path
+import sys
+import mongomock
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+for name in ("frontend", "backend"):
+    sys.path.insert(0, str(ROOT / name))
+import database
+
+
+@pytest.fixture(autouse=True)
+def isolate(monkeypatch):
+    monkeypatch.setattr(database, "db", mongomock.MongoClient().test)
+    monkeypatch.setenv("ADMIN_USERNAME", "root")
+    monkeypatch.setenv("ADMIN_PASSWORD", "localtest")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.delenv("ENABLE_RAG", raising=False)
+    monkeypatch.setattr(
+        "requests.post", lambda *a, **kw: pytest.fail("Unexpected upstream call")
+    )
+
+
+@pytest.fixture
+def model(monkeypatch):
+    calls = []
+
+    def reply(url, **kwargs):
+        calls.append(kwargs["json"])
+        prompt = calls[-1]["contents"][0]["parts"][0]["text"]
+        text = "yes" if prompt.startswith("Is the current") else "Use MyVar(1)"
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "candidates": [
+                        {
+                            "content": {"parts": [{"text": text}]},
+                            "groundingMetadata": {
+                                "groundingChunks": [
+                                    {"web": {"uri": "https://example.org"}}
+                                ]
+                            },
+                        }
+                    ]
+                }
+
+        return Response()
+
+    monkeypatch.setattr("requests.post", reply)
+    return calls

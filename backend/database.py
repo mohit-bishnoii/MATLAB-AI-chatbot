@@ -232,7 +232,7 @@ def ask_question():
         timestamp=datetime.now(timezone.utc),
     )
     result = db.user.update_one(
-        {"user_id": g.uid, "chat_history.chat_id": cid},
+        {"user_id": g.uid, "chat_history": {"$elemMatch": {"chat_id": cid}}},
         {"$push": {"chat_history.$.messages": entry}},
     )
     if not result.matched_count:
