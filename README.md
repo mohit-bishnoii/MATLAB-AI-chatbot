@@ -3,7 +3,7 @@
 [Step-by-step setup, code walkthrough, data flow and verification](GUIDE.md)
 
 The Streamlit client talks to Flask. MongoDB stores accounts and conversations.
-LangGraph routes requests to Gemini, optional FAISS documentation retrieval, or
+LangGraph routes requests to Gemini, optional FAISS retrieval, live MathWorks documentation or
 Google Search. Only the last five turns from the selected chat are sent as
 conversation context. An immediate repeat of the same long question in
 troubleshooting mode can reuse that chat’s last answer. The old shared qnaDB
@@ -22,8 +22,7 @@ cp -n backend/.env.example backend/.env
 ```
 
 Set GEMINI_API_KEY in backend/.env and adjust MONGODB_URI if needed.
-Choose a GEMINI_MODEL available to your key that supports generateContent,
-images and Google Search. Set SECRET_KEY to a random private value shared
+Choose a GEMINI_MODEL available to your key that supports generateContent and images. Google Search is optional. Set SECRET_KEY to a random private value shared
 across workers. Without it, sessions expire on server restart. Set both
 ADMIN_USERNAME and ADMIN_PASSWORD to enable admin login. Never commit .env.
 The app uses the troubleshooter database and creates unique username and user
@@ -47,7 +46,7 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 ## Features and data
 
 - MATLAB Troubleshooting uses Gemini by default. Enable documentation retrieval below for local citations.
-- Web Search uses Google grounding and links. If unavailable, a labeled MathWorks lookup can still provide named function references.
+- Web Search checks live MathWorks references and topic guides first. Try “How do I plot two y axes?” without a Google Search quota. Google remains a fallback for unmatched requests.
 - Image troubleshooting sends a PNG or JPEG to Gemini and submits the extracted question to the selected chat.
 - Autocomplete runs on demand. Chat history and answers persist in MongoDB. Admins can export sensitive logs, so restrict that role.
 - Sessions last eight hours. Reloading Streamlit can require login. External API clients must send the token from /auth or /signup as an Authorization bearer token. Admin login uses /auth with admin set to true. The legacy Q&A endpoints are admin-only.

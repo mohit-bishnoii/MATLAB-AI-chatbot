@@ -2,10 +2,10 @@
 
 ## 1. Reproduce the verified setup
 
-Use a fresh checkout of the repair branch. The commands below use macOS or Linux with Bash or Zsh. Install Git, Python 3.12 and either MongoDB or Docker first. You can also supply an Atlas URI. The chatbot explains MATLAB issues without launching MATLAB or executing submitted code.
+Use a fresh checkout of main. The commands below use macOS or Linux with Bash or Zsh. Install Git, Python 3.12 and either MongoDB or Docker first. You can also supply an Atlas URI. The chatbot explains MATLAB issues without launching MATLAB or executing submitted code.
 
 ```bash
-git clone --branch fix/chatbot-reliability https://github.com/mohit-bishnoii/MATLAB-AI-chatbot.git
+git clone https://github.com/mohit-bishnoii/MATLAB-AI-chatbot.git
 cd MATLAB-AI-chatbot
 python3.12 -m venv .venv
 source .venv/bin/activate
@@ -33,7 +33,7 @@ Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions se
 
 | Setting | What to put there |
 | --- | --- |
-| GEMINI_API_KEY | Your private Gemini key with image and Google Search access |
+| GEMINI_API_KEY | Your private key for generation and image processing. Google Search access is optional. The direct documentation check works without a key. |
 | GEMINI_MODEL | Keep the example value unless your account requires a different compatible model |
 | SECRET_KEY | The random value printed by the Python command above. Keep it stable and private |
 | MONGODB_URI | Use mongodb://127.0.0.1:27017 for the container or your Atlas connection string |
@@ -79,16 +79,16 @@ flowchart TD
     B -->|Text| E
     E --> F[Check session and owned chat]
     F --> G[LangGraph router]
-    G -->|Web| H[Google Search grounding]
-    H -->|Unavailable for named function| W[MathWorks reference lookup]
-    W --> O
+    G -->|Web| W[Search MathWorks]
+    W -->|Matching reference or guide| O[Store answer and links]
+    W -->|No useful match| H[Google Search grounding]
     G -->|Immediate repeat| I[Reuse last answer]
     G -->|General| J[Short response]
     G -->|MATLAB| K{Retrieval enabled}
     K -->|Yes| L[BGE and FAISS]
     L --> M[Gemini with excerpts]
     K -->|No| N[Direct Gemini answer]
-    H -->|Grounded answer| O[Store answer and links]
+    H -->|Grounded answer| O
     I --> O
     J --> O
     M --> O
@@ -107,12 +107,22 @@ flowchart TD
 
 [main.py](backend/main.py) builds a prompt from the current question and up to five previous turns in this chat. Each old question is capped at 2,000 characters and each old answer at 3,000. No global conversation is shared between users.
 
-1. Web Search goes directly to the Gemini Google Search tool. The provider returns the answer and grounding metadata. Source buttons come from that metadata. The app rejects a Google answer without HTTPS source links. If Google fails, [web_search.py](backend/agents/web_search.py) checks the current question for known MATLAB built-ins using the Pygments MATLAB lexer. It tries up to two named functions at the fixed MathWorks reference site. Only recognized names are sent to that site. If the page title matches, it returns a labeled reference card with the purpose, syntax and release when available. It can also show a CSV example for a documented single-filename reader. This fallback is limited to function references. It cannot answer arbitrary web queries or reproduce the full behavior of Google Search. If neither source works, the UI surfaces the error without saving a fabricated answer.
+1. Web Search first looks for a matching MathWorks reference or guide. Only an unmatched request needs Google Search grounding. See the search details below.
 2. For an immediate repeat of at least 20 characters in the same troubleshooting mode, qnaDbAgents.py and answerQnaAgent.py can return the last successful answer. Exact case matters for MATLAB identifiers. This is separate from the old shared qnaDB files.
 3. For other questions, decisionAgents.py asks Gemini whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
 4. For MATLAB queries, answerRagAgent.py answers directly when retrieval is off. When enabled it fetches excerpts before generating an answer.
 5. [gemini.py](backend/agents/gemini.py) sends stateless REST requests. It handles text, image bytes and Google grounding. [imageQueryAgent.py](backend/agents/imageQueryAgent.py) validates image dimensions and format before sending image data to Gemini. The second request uses the extracted text in the selected mode. The original screenshot is not saved in the MongoDB message.
 6. autocompleteAgent.py suggests up to three matching completions on demand. queryAnnotatorAgent.py is a separate categorization utility outside the current answer graph.
+
+### How Web Search works without a Google Search quota
+
+[web_search.py](backend/agents/web_search.py) looks for a named MATLAB function in the current question. For an exact match it reads the live MathWorks page and builds a reference card with the purpose, syntax, release and link where available. This does not call Gemini. Explicit syntax like `size()` helps distinguish a function from a common word.
+
+For topics such as “How do I plot two y axes?” or “incompatible array sizes”, [mathworks.py](backend/agents/mathworks.py) ranks the words in [1,322 public documentation paths](backend/agents/mathworks_paths.txt). The list combines the original project’s visited URLs with links from MathWorks MATLAB and Simulink category pages. The list is a snapshot, not a full copy of the documentation. The search normalizes common variants, gives distinctive words more weight and prefers a concise match. It tries up to two topic pages. Only a public path is requested from the fixed MathWorks host. User prompts, previous turns and uploaded images are not sent to MathWorks. The server caches up to 48 successful public page downloads for up to 15 minutes.
+
+Matching passages and short code examples can be summarized using standard Gemini generation, which is separate from Google Search. When Gemini is unavailable, the app shows labeled excerpts and the live source link. The feature works independently of the FAISS index and ENABLE_RAG. The chat displays which provider supplied the sources.
+
+When the docs do not cover a request, the app can still ask Google through Gemini. Only responses with HTTPS sources are accepted. A Google 429 pauses further Google attempts in that server process for one minute. Documentation lookups keep working. This does not increase your Google quota. Broad searches that require Google may still fail, and the UI reports the failure rather than recording an unverified answer.
 
 ## 3. What retrieval does
 
@@ -127,7 +137,7 @@ flowchart TD
 
 ### Trace a screenshot from upload to answer
 
-Suppose a Simulink Real-Time dialog says it cannot connect to TargetPC1. Streamlit sends the file as multipart form data to `POST /image-to-query`. Gemini reads the text and preserves the identifier. The UI then posts the extracted question, selected mode and chat ID to `POST /ask`. In troubleshooting mode, retrieval can find a matching error dialog and its workaround on the same MathWorks page. In Web Search mode the extracted question goes to Google grounding instead. Opening the chat again reads the saved question and answer without submitting the image a second time.
+Suppose a Simulink Real-Time dialog says it cannot connect to TargetPC1. Streamlit sends the file as multipart form data to `POST /image-to-query`. Gemini reads the text and preserves the identifier. The UI then posts the extracted question, selected mode and chat ID to `POST /ask`. In troubleshooting mode, retrieval can find a matching error dialog and its workaround on the same MathWorks page. In Web Search mode the extracted question goes through the documentation-first search described above. Opening the chat again reads the saved question and answer without submitting the image a second time.
 
 A typical retrieval turn can use three Gemini requests for classification, search variants and the answer. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
 
@@ -149,7 +159,7 @@ A message stores its question ID, question, structured answer, mode and UTC time
 | Image rejected | Use a readable PNG or JPEG up to 16 megapixels. The complete request must fit within 9 MiB. Crop out personal data before uploading. |
 | Retrieval unavailable | Check both bundled files, the optional dependencies and the first BGE download. Use the same Python environment for installation and launch. |
 | No model answer | Check API key, model availability, quota and network. A configured key can still be rejected by the provider. |
-| Old source code after cloning | Run git branch --show-current and verify fix/chatbot-reliability. |
+| Old source code after cloning | Run git branch --show-current and verify main. |
 
 ### API map
 
@@ -181,8 +191,8 @@ python -c "import time; time.sleep(65)"
 python backend/smoke.py --image
 ```
 
-The first two commands need no Gemini key. The automated suite uses simulated provider responses and MongoDB, and the Streamlit tests talk to a local Flask server. The three smoke commands use real Gemini requests and a running MongoDB server. They create and remove a uniquely named test database, so use a development connection with the corresponding permissions. Gemini and Search usage may incur charges.
+The first two commands need no Gemini key. The automated suite uses simulated provider responses and MongoDB, and the Streamlit tests talk to a local Flask server. The three smoke commands use a running MongoDB server. The --web check can run with GEMINI_API_KEY blank. The chat and image checks require real Gemini access. They create and remove a uniquely named test database, so use a development connection with the corresponding permissions. Gemini and Search usage may incur charges.
 
-The web check reports which provider answered and verifies the answer and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). The plain smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The image check uses the Simulink window from the original screenshot under results, verifies the target name and requests troubleshooting. All three compare the stored chat with the returned answer. The pauses separate bursts of requests on rate-limited keys. They cannot reset a daily quota. Use `--features` to run the image and web checks together when capacity allows.
+The web check verifies a two-axis plot lookup and checks the release and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). The plain smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The image check uses the Simulink window from the original screenshot under results, verifies the target name and requests troubleshooting. All three compare the stored chat with the returned answer. The pauses separate bursts of requests on rate-limited keys. They cannot reset a daily quota. Use `--features` to run the image and web checks together when capacity allows.
 
 The Flask development server is intended for local use. Before public deployment, plan for HTTPS, rate limits, access controls, backups and retention of prompts and chat logs. Gemini receives question context and uploaded images. Web Search can send queries to Google. Avoid entering secrets.
