@@ -1,0 +1,148 @@
+import io
+import pytest
+from PIL import Image
+from werkzeug.security import check_password_hash
+import database as d
+
+
+def signup(name="reader"):
+    client = d.app.test_client()
+    response = client.post("/signup", json={"username": name, "password": "test"})
+    assert response.status_code == 200
+    uid = response.json["user_id"]
+    client.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + response.json["token"]
+    cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
+    return client, uid, cid
+
+
+def test_registration():
+    client, uid, _ = signup()
+    record = d.db.user_credentials.find_one({"user_id": uid})
+    assert "password" not in record and check_password_hash(
+        record["password_hash"], "test"
+    )
+    assert (
+        client.post(
+            "/signup", json={"username": "reader", "password": "other"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/auth", json={"username": "reader", "password": "wrong"}
+        ).status_code
+        == 401
+    )
+
+
+def test_legacy_migration():
+    d.db.user_credentials.insert_one(
+        {"username": "test", "password": "old", "user_id": "existing"}
+    )
+    r = d.app.test_client().post("/auth", json={"username": "test", "password": "old"})
+    assert r.json["user_id"] == "existing"
+    assert "password" not in d.db.user_credentials.find_one()
+    assert d.db.user.find_one()["chat_history"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        None,
+        {"username": {"$ne": None}, "password": "x"},
+        {"username": "reader", "password": ["x"]},
+    ],
+)
+def test_bad_credentials(body):
+    assert d.app.test_client().post("/auth", json=body).status_code == 400
+
+
+def test_permissions():
+    a, uid, cid = signup()
+    b, _, _ = signup("other")
+    for url in [
+        "/admin/users",
+        "/admin/raw_logs",
+        "/get-answer",
+        "/qna/test",
+        "/hist/" + uid,
+        "/history/" + uid,
+        "/user/chat/" + uid + "/" + cid,
+        "/user/questions/" + uid,
+    ]:
+        assert d.app.test_client().get(url).status_code == 401
+        assert b.get(url).status_code == 403
+    assert (
+        b.post("/delete-chat", json={"user_id": uid, "chat_id": cid}).status_code == 403
+    )
+    assert b.post("/ask", json={"chat_id": cid, "question": "other"}).status_code == 404
+    assert a.post("/delete-chat", json={"chat_id": {"$ne": None}}).status_code == 400
+    assert a.get("/user/chat/" + uid + "/" + cid).status_code == 200
+
+
+def test_context_and_web(model):
+    client, uid, cid = signup()
+
+    def ask(chat, query, mode="MATLAB Troubleshooting"):
+        r = client.post("/ask", json={"chat_id": chat, "question": query, "mode": mode})
+        assert r.status_code == 200
+        assert r.json["answer"]["answer"] == "Use MyVar(1)"
+
+    q = "Help fix MyVar in MATLAB"
+    ask(cid, q)
+    ask(cid, q)
+    assert len(model) == 2
+    ask(cid, "What next?")
+    assert q in model[-1]["contents"][0]["parts"][0]["text"]
+    other = client.post("/create-chat", json={}).json["chat_id"]
+    ask(other, "Help", "Web Search")
+    assert model[-1]["tools"] == [{"google_search": {}}]
+    assert q not in str(model[-1])
+    assert client.get("/user/questions/" + uid).json["questions"] == [
+        q,
+        q,
+        "What next?",
+        "Help",
+    ]
+    assert client.post("/delete-chat", json={"chat_id": cid}).status_code == 200
+    assert client.get("/user/questions/" + uid).json["questions"] == ["Help"]
+
+
+def test_upstream_error(monkeypatch):
+    client, uid, cid = signup()
+    monkeypatch.delenv("GEMINI_API_KEY")
+    r = client.post("/ask", json={"chat_id": cid, "question": "Help"})
+    assert r.status_code == 502 and "GEMINI_API_KEY" in r.json["error"]
+    assert not client.get("/user/questions/" + uid).json["questions"]
+
+
+def test_image_and_suggestions(model):
+    client, _, _ = signup()
+    assert (
+        client.post(
+            "/image-to-query", data={"file": (io.BytesIO(b"bad"), "test.png")}
+        ).status_code
+        == 400
+    )
+    data = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(data, "PNG")
+    data.seek(0)
+    assert (
+        client.post("/image-to-query", data={"file": (data, "test.png")}).json["query"]
+        == "Use MyVar(1)"
+    )
+    assert model[-1]["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "image/png"
+    assert client.get("/suggest?q=Use").json["suggestions"] == ["Use MyVar(1)"]
+
+
+def test_admin():
+    c = d.app.test_client()
+    r = c.post(
+        "/auth", json={"admin": True, "username": "root", "password": "localtest"}
+    )
+    c.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + r.json["token"]
+    assert c.get("/get-answer?objectId=bad").status_code == 400
+    result = c.post("/add-qna", json={"question": "help", "answer": "ok"}).json
+    assert c.get("/get-answer?objectId=" + result["objectId"]).json["answer"] == "ok"
+    assert c.get("/qna/" + result["ques_id"]).json["answer"] == "ok"
