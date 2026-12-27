@@ -1,6 +1,7 @@
 """Opt-in integration check with an isolated temporary database and a real provider."""
 
 import os
+import sys
 import uuid
 
 import database
@@ -21,6 +22,11 @@ def check():
             raise RuntimeError(signup.json)
         uid = signup.json["user_id"]
         client.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + signup.json["token"]
+        if "--features" in sys.argv:
+            from check_features import check_features
+
+            check_features(client, uid)
+            return
         cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
         rag_enabled = os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")
         response = client.post(
