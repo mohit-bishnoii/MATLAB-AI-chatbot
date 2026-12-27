@@ -1,123 +1,86 @@
-# 🤖 MATLAB Troubleshooting Chatbot
+# MATLAB Troubleshooting Chatbot
 
+The Streamlit client talks to Flask. MongoDB stores accounts and conversations.
+LangGraph routes requests to Gemini, optional FAISS documentation retrieval, or
+Google Search. Only the last five turns from the selected chat are sent as
+conversation context. An immediate repeat of the same long question in
+troubleshooting mode can reuse that chat’s last answer. The old shared qnaDB
+index is no longer used.
 
-This project aims to build a chatbot that helps users troubleshoot MATLAB-related queries using deep learning. Users interact through a Streamlit-based web interface where they can ask MATLAB questions. Our system uses LangChain, Hugging Face models, and several deep learning libraries to provide relevant responses.
+## Run locally
 
----
-
-## 🛠️ Tech Stack
-
-- **Frontend**: Streamlit
-- **Backend**: LangChain,Langgraph, Python, Flask
-- **LLMs**: Hugging Face Transformers, Gemini
-- **Vector Store**: FAISS
-- **Database**: MongoDB
----
-
-## 🚀 Features
-
-- Chat-based troubleshooting for MATLAB errors and syntax
-- Chat-based multi-turn troubleshooting with memory.
-- Image based trouleshooting for MATLAB errors.
-- Citation of sources or documentation sections in responses.
-- Analytics dashboard for admin users.
-- Contextual query understanding via document retrieval.
-- LLM-powered answers based on MATLAB full documentation.
-- User-friendly UI interface.
-- Multi Chat Sessions maintainenece to access previous chats
-- Authentication for user and admin accounts.
-- Modular, extensible backend pipeline.
-
----
-
-## Project Structure 
-```
-├── backend
-│   ├── agents
-│   │   ├── answerQnaAgent.py
-│   │   ├── answerRagAgent.py
-│   │   ├── autocompleteAgent.py
-│   │   ├── decisionAgents.py
-│   │   ├── imageQueryAgent.py
-│   │   ├── intialAnsweringAgent.py
-│   │   ├── qnaDbAgents.py
-│   │   ├── queryAnnotatorAgent.py
-│   │   └── scrapingAgent.py
-│   ├── database.py
-│   ├── faiss_vector_store
-│   │   ├── index.faiss
-│   │   └── index.pkl
-│   ├── main.py
-│   ├── __pycache__
-│   │   └── main.cpython-310.pyc
-│   ├── qnaDB
-│   │   ├── index.faiss
-│   │   └── index.pkl
-│   └── requirements.txt
-├── Backend.jpg
-├── frontend
-│   ├── app.py
-│   └── libs
-├── Frontend_UI.jpg
-├── README.md
-├── results
-└── visited.txt
-```
-
-## 🧩 Frontend User Flow
-
-![Frontend User Flow 1](Frontend_UI.jpg)
-
-
----
-
-## 🔧 Backend Flow
-
-![Backend Flowchart](Backend.jpg)
-
----
-
-## ⚙️ Setup Instructions
-
-.env file example (in backend directory) - 
-
-```bask
-GEMINI_API_KEY=your_gemini_api
-MONGODB_URI=your_database_uri
-HUGGINGFACEHUB_API_TOKEN="your_huggingface_api_token"
-```
-
-
-1. Clone the repository:
+Use Python 3.12 and a running MongoDB server or an Atlas connection.
+From a checkout of this branch, in the repository root, run
 
 ```bash
-git clone https://github.com/your-username/matlab-chatbot.git
-cd matlab-chatbot
-```
-2. Install dependencies:
-
-```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp -n backend/.env.example backend/.env
 ```
 
-3. Run the app:
+Set GEMINI_API_KEY in backend/.env and adjust MONGODB_URI if needed.
+Choose a GEMINI_MODEL available to your key that supports generateContent,
+images and Google Search. Set SECRET_KEY to a random private value shared
+across workers. Without it, sessions expire on server restart. Set both
+ADMIN_USERNAME and ADMIN_PASSWORD to enable admin login. Never commit .env.
+The app uses the troubleshooter database and creates unique username and user
+ID indexes on signup. Resolve any duplicate records before upgrading.
+
+Start the API and UI in separate terminals from the repository root.
 
 ```bash
-python backend/database.py
+.venv/bin/python backend/database.py
 ```
 
 ```bash
-streamlit run frontend/app.py
+.venv/bin/python -m streamlit run frontend/app.py
 ```
 
-## 📄 Example Queries
-[Examples queries](results/)
+Open http://localhost:8501 and sign up. Check http://127.0.0.1:5000/health
+for database connectivity and key presence. For another port, set PORT in
+backend/.env and export BACKEND_URL in the Streamlit shell.
+Use HTTPS if deploying beyond localhost. The built-in Flask server is for development.
 
+## Features and data
 
+- MATLAB Troubleshooting uses Gemini by default. Enable documentation retrieval below for local citations.
+- Web Search requests Google grounding. Sources appear when the provider returns links.
+- Image troubleshooting sends a PNG or JPEG to Gemini and submits the extracted question to the selected chat.
+- Autocomplete runs on demand. Chat history and answers persist in MongoDB. Admins can export sensitive logs, so restrict that role.
+- Sessions last eight hours. Reloading Streamlit can require login. External API clients must send the token from /auth or /signup as an Authorization bearer token. Admin login uses /auth with admin set to true. The legacy Q&A endpoints are admin-only.
+- Existing plaintext passwords migrate on successful login. Back up data before upgrading and rotate any credentials previously shared or exposed. Old inactive accounts still need migration or reset.
 
+## Optional documentation retrieval
 
-## Admin username and pass
-- username: abc
-- pass: pqr
-"# MATLAB-AI-chatbot" 
-"# MATLAB-AI-chatbot" 
+```bash
+.venv/bin/python -m pip install -r requirements-rag.txt
+```
+
+Set ENABLE_RAG=true and restart Flask. The first retrieval downloads
+BAAI/bge-base-en-v1.5 and uses CPU. Allow time and disk space for PyTorch
+and model files. The bundled FAISS data covers a subset of MathWorks
+documentation, with an emphasis on Simulink Real-Time. Its two Git blob IDs
+are checked before loading. Only use trusted indexes because metadata uses pickle.
+To build a separate local index from MathWorks documentation, run
+`python backend/agents/scrapingAgent.py` with the environment active, then
+set RAG_INDEX=local and restart. The original files stay untouched.
+
+## Verification
+
+```bash
+.venv/bin/python -m pip install -r requirements-test.txt
+.venv/bin/python -m pytest -q
+```
+
+Tests run without credentials, with mongomock and simulated Gemini responses.
+Streamlit AppTest exercises a real local HTTP server. The FAISS test uses
+small deterministic vectors and skips if its optional packages are absent.
+
+For a live check, run `.venv/bin/python backend/smoke.py` against a development
+MongoDB server where the account may create and drop a temporary database.
+It sends a sample MATLAB question to Gemini, which may incur charges, verifies
+the stored reply, checks for citations when retrieval is enabled and removes
+only the uniquely named test database. It does not start Streamlit.
+
+[Original examples](results/) · [Original UI diagram](Frontend_UI.jpg) · [Original backend diagram](Backend.jpg)

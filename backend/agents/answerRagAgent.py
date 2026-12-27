@@ -3,7 +3,8 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
-from .gemini import generate, ProviderError
+
+from .gemini import ProviderError, generate
 
 ROOT = Path(__file__).resolve().parents[1]
 # Git object IDs of the reviewed repository revision's binary pair.

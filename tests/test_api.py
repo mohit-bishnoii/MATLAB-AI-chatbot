@@ -1,8 +1,9 @@
 import io
+
+import database as d
 import pytest
 from PIL import Image
 from werkzeug.security import check_password_hash
-import database as d
 
 
 def signup(name="reader"):
@@ -146,3 +147,13 @@ def test_admin():
     result = c.post("/add-qna", json={"question": "help", "answer": "ok"}).json
     assert c.get("/get-answer?objectId=" + result["objectId"]).json["answer"] == "ok"
     assert c.get("/qna/" + result["ques_id"]).json["answer"] == "ok"
+
+
+def test_smoke_cleanup(model, monkeypatch):
+    import mongomock
+    import smoke
+
+    mongo = mongomock.MongoClient()
+    monkeypatch.setattr(d, "client", mongo)
+    smoke.check()
+    assert not mongo.list_database_names()

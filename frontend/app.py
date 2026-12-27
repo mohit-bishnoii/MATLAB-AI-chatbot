@@ -1,8 +1,8 @@
 import streamlit as st
+from libs.admin import admin
 from libs.api import logout
 from libs.auth import login
 from libs.chat import chat
-from libs.admin import admin
 
 st.set_page_config(page_title="MATLAB Troubleshooter", page_icon="🤖")
 if "user_id" in st.query_params:

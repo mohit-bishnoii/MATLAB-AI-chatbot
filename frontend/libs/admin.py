@@ -1,6 +1,8 @@
 import json
+
 import pandas as pd
 import streamlit as st
+
 from libs.api import call
 from libs.chat import show_answer
 
@@ -21,13 +23,13 @@ def admin():
             cid = chat["chat_id"]
             sessions[cid] = messages
             rows.append(
-                dict(
-                    username=names.get(uid, uid),
-                    chat_id=cid,
-                    chat_name=chat.get("chat_name", "Chat"),
-                    turns=len(messages),
-                    timestamp=messages[-1].get("timestamp"),
-                )
+                {
+                    "username": names.get(uid, uid),
+                    "chat_id": cid,
+                    "chat_name": chat.get("chat_name", "Chat"),
+                    "turns": len(messages),
+                    "timestamp": messages[-1].get("timestamp"),
+                }
             )
     a, b, c = st.columns(3)
     a.metric("Total Users", len(users))

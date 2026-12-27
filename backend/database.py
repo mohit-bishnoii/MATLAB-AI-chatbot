@@ -1,22 +1,21 @@
-from datetime import datetime, timezone
-from pathlib import Path
 import os
 import secrets
 import uuid
-
-from bson import ObjectId
-from dotenv import load_dotenv
-from flask import Flask, request, jsonify, g, abort
-from itsdangerous import URLSafeTimedSerializer, BadSignature
-from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError, PyMongoError
-from werkzeug.exceptions import HTTPException
-from werkzeug.security import check_password_hash, generate_password_hash
+from datetime import UTC, datetime
+from pathlib import Path
 
 from agents.autocompleteAgent import get_matlab_suggestions
 from agents.gemini import ProviderError
 from agents.imageQueryAgent import generate_query_from_image
+from bson import ObjectId
+from dotenv import load_dotenv
+from flask import Flask, abort, g, jsonify, request
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from main import run_qna_workflow
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from werkzeug.exceptions import HTTPException
+from werkzeug.security import check_password_hash, generate_password_hash
 
 load_dotenv(Path(__file__).with_name(".env"))
 app = Flask(__name__)
@@ -224,13 +223,13 @@ def ask_question():
     chat = find_chat(g.uid, cid)
     answer = run_qna_workflow(question, chat.get("messages", []), mode)
     qid = str(uuid.uuid4())
-    entry = dict(
-        ques_id=qid,
-        question=question,
-        answer=answer,
-        mode=mode,
-        timestamp=datetime.now(timezone.utc),
-    )
+    entry = {
+        "ques_id": qid,
+        "question": question,
+        "answer": answer,
+        "mode": mode,
+        "timestamp": datetime.now(UTC),
+    }
     result = db.user.update_one(
         {"user_id": g.uid, "chat_history": {"$elemMatch": {"chat_id": cid}}},
         {"$push": {"chat_history.$.messages": entry}},
@@ -294,7 +293,7 @@ def add_qna():
         abort(400)
     qid = str(uuid.uuid4())
     result = db.qna.insert_one(
-        dict(question=field("question", 16000), answer=answer, ques_id=qid)
+        {"question": field("question", 16000), "answer": answer, "ques_id": qid}
     )
     return jsonify(objectId=str(result.inserted_id), ques_id=qid), 201
 

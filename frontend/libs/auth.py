@@ -1,4 +1,5 @@
 import streamlit as st
+
 from libs.api import call
 
 
@@ -12,7 +13,7 @@ def login():
     if submitted:
         result = call(
             "/signup" if mode == "Sign Up" else "/auth",
-            data=dict(username=username, password=password, admin=mode == "Admin"),
+            data={"username": username, "password": password, "admin": mode == "Admin"},
         )
         st.session_state.clear()
         for field in ("user_id", "token", "is_admin"):

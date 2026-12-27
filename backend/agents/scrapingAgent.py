@@ -1,16 +1,18 @@
-from pathlib import Path
-import requests
-from bs4 import BeautifulSoup, Tag
-from urllib.parse import urljoin, urlparse
-from langchain_text_splitters.markdown import MarkdownHeaderTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
 import logging
 import re
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+import requests
+from bs4 import BeautifulSoup, Tag
+from langchain_community.vectorstores import FAISS
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_text_splitters.markdown import MarkdownHeaderTextSplitter
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s:%(message)s")
 
+logger = logging.getLogger(__name__)
 BASE_URL = "https://in.mathworks.com"
 START_PATH = "/help/slrealtime/ug/troubleshooting-basics.html"
 MAX_PAGES = 250  # stop after visiting 150 unique pages
@@ -32,8 +34,8 @@ def fetch_soup(url: str) -> BeautifulSoup:
         resp = requests.get(url, timeout=20)
         resp.raise_for_status()
         return BeautifulSoup(resp.text, "html.parser")
-    except Exception as e:
-        logging.warning(f"Failed to fetch {url}: {e}")
+    except requests.RequestException as e:
+        logger.warning(f"Failed to fetch {url}: {e}")
         return None
 
 
@@ -71,7 +73,7 @@ def find_related_links(soup: BeautifulSoup, base_url: str) -> list[str]:
     related = []
 
     for header in soup.find_all(
-        string=re.compile(r"^(Related Topics|See Also)$", re.I)
+        string=re.compile(r"^(Related Topics|See Also)$", re.IGNORECASE)
     ):
         header_tag = header if isinstance(header, Tag) else header.parent
         block = header_tag.find_next_sibling(
@@ -117,7 +119,7 @@ if __name__ == "__main__":
         url = pages_to_visit.pop(0)
         if url in visited:
             continue
-        logging.info(f"Visiting: {url}")
+        logger.info(f"Visiting: {url}")
         visited.add(url)
 
         soup = fetch_soup(url)
@@ -138,11 +140,11 @@ if __name__ == "__main__":
 
         all_texts.append((url, md, page_links))
 
-    logging.info(f"Crawled {len(visited)} pages (limit {MAX_PAGES}).")
+    logger.info(f"Crawled {len(visited)} pages (limit {MAX_PAGES}).")
     with open("visited.txt", "w") as vf:
         for link in visited:
             vf.write(link + "\n")
-    logging.info("Saved visited URLs to visited.txt")
+    logger.info("Saved visited URLs to visited.txt")
 
     # Chunk, embed, and store metadata
     from langchain_core.documents import Document
@@ -157,7 +159,7 @@ if __name__ == "__main__":
                 metadata["links"] = links
             chunks.append(Document(page_content=doc.page_content, metadata=metadata))
 
-    logging.info(f"Prepared {len(chunks)} chunks with metadata.")
+    logger.info(f"Prepared {len(chunks)} chunks with metadata.")
 
     # Build and persist FAISS store
     if not chunks:
@@ -168,5 +170,5 @@ if __name__ == "__main__":
     db = FAISS.from_documents(chunks, embedder)
     out_dir = str(Path(__file__).resolve().parents[1] / "local_index")
     db.save_local(out_dir)
-    logging.info(f"Saved FAISS vector store to {out_dir}")
+    logger.info(f"Saved FAISS vector store to {out_dir}")
     print("Done building vector store with correct metadata!")

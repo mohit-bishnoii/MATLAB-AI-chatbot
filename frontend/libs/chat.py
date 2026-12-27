@@ -1,5 +1,7 @@
 from datetime import datetime
+
 import streamlit as st
+
 from libs.api import call
 
 
@@ -52,7 +54,7 @@ def chat():
                 question = call(
                     "/image-to-query", files={"file": (image.name, image.getvalue())}
                 )["query"]
-                call("/ask", data=dict(chat_id=cid, question=question, mode=mode))
+                call("/ask", data={"chat_id": cid, "question": question, "mode": mode})
         with st.expander("Autocomplete"):
             prefix = st.text_input(
                 "Start a MATLAB question", max_chars=500, key="prefix" + cid
@@ -75,5 +77,7 @@ def chat():
         with st.chat_message("user"):
             st.markdown(question)
         with st.chat_message("assistant"), st.spinner("Working…"):
-            result = call("/ask", data=dict(chat_id=cid, question=question, mode=mode))
+            result = call(
+                "/ask", data={"chat_id": cid, "question": question, "mode": mode}
+            )
             show_answer(result["answer"])

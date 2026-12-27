@@ -1,9 +1,10 @@
 from pathlib import Path
 from threading import Thread
+
+import database
+import pytest
 from streamlit.testing.v1 import AppTest
 from werkzeug.serving import make_server
-import pytest
-import database
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 """Stateless Gemini requests. Never attach a different user's conversation."""
 
 import os
+
 import requests
 
 
