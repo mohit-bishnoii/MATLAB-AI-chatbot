@@ -80,7 +80,7 @@ def database_error(exc):
 
 @app.errorhandler(ProviderError)
 def ai_error(exc):
-    return jsonify(error=str(exc)), 502
+    return jsonify(error=str(exc)), exc.status
 
 
 @app.get("/health")

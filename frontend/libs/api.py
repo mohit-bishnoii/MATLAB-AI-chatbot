@@ -21,7 +21,7 @@ def call(path, *, data=None, files=None, params=None):
             json=data,
             files=files,
             params=params,
-            timeout=(5, 210 if path == "/ask" else 60),
+            timeout=(5, 450 if path == "/ask" else 115),
         )
         body = res.json()
     except requests.RequestException:

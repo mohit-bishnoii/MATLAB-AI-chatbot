@@ -43,6 +43,8 @@ jobs:
           ENABLE_RAG: 'true'
           MONGODB_URI: mongodb://127.0.0.1:27017
         run: python backend/smoke.py
+      - name: Separate live requests across quota windows
+        run: sleep 65
       - name: Verify screenshot extraction, troubleshooting and grounded web search
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

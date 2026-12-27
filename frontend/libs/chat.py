@@ -15,8 +15,10 @@ def show_answer(answer):
         for x in answer.get("contributing_links", [])
         if isinstance(x, str) and x.startswith(("https://", "http://"))
     )
-    for url in list(links)[:5]:
-        st.link_button(url, url)
+    titles = answer.get("source_titles", [])
+    for i, url in enumerate(list(links)[:5]):
+        title = titles[i] if i < len(titles) else url
+        st.link_button(f"{i + 1}. {title}", url)
 
 
 def chat():

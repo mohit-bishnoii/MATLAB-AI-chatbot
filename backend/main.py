@@ -30,7 +30,9 @@ workflow.add_node(
     "web",
     lambda s: {
         "result": generate(
-            "Help with MATLAB using Google Search.\n" + s["prompt"], web=True
+            "Use Google Search for this MATLAB question. Verify details with MathWorks documentation when available.\n"
+            + s["prompt"],
+            web=True,
         )
     },
 )

@@ -62,3 +62,27 @@ def test_empty_admin(ui):
     login(ui, "Admin", "root")
     assert ui.metric[0].value == "0"
     button(ui, "Logout")
+
+
+def test_image_and_web_controls(ui, model):
+    from io import BytesIO
+
+    from PIL import Image
+
+    login(ui, "Sign Up", "image-user")
+    data = BytesIO()
+    Image.new("RGB", (8, 8)).save(data, "JPEG")
+    ui.file_uploader[0].set_value(("shot.jpg", data.getvalue(), "image/jpeg")).run()
+    button(ui, "Generate Answer from Image")
+    assert model[0]["contents"][0]["parts"][1]["inlineData"]["mimeType"] == "image/jpeg"
+    assert len(ui.chat_message) == 2
+    assert ui.markdown[-1].value == "Use MyVar(1)"
+    ui.radio[1].set_value("Web Search").run()
+    ui.chat_input[0].set_value("Look up readmatrix on MathWorks").run()
+    assert not ui.error and not ui.exception
+    assert model[-1]["tools"] == [{"google_search": {}}]
+    assert len(ui.chat_message) == 4
+    assert ui.get("link_button")[-1].url == "https://example.org"
+    ui.run()
+    assert len(ui.chat_message) == 4
+    assert ui.get("link_button")[-1].url == "https://example.org"

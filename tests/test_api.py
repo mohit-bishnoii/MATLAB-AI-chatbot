@@ -157,3 +157,41 @@ def test_smoke_cleanup(model, monkeypatch):
     monkeypatch.setattr(d, "client", mongo)
     smoke.check()
     assert not mongo.list_database_names()
+
+
+@pytest.mark.parametrize("code,expected", [(429, 429), (503, 503), (403, 502)])
+def test_redacted_provider_failure(monkeypatch, code, expected):
+    import requests
+    from agents import gemini
+
+    c, uid, cid = signup()
+    response = requests.Response()
+    response.status_code = code
+    response._content = b"private diagnostic"
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: response)
+    monkeypatch.setattr(gemini.time, "sleep", lambda seconds: None)
+    result = c.post(
+        "/ask", json={"chat_id": cid, "question": "search", "mode": "Web Search"}
+    )
+    assert result.status_code == expected
+    assert str(code) in result.json["error"] and "private" not in result.json["error"]
+    assert c.get("/user/questions/" + uid).json["questions"] == []
+
+
+def test_web_requires_grounding_and_retries_short_limit(monkeypatch):
+    import requests
+    from agents import gemini
+
+    delays = []
+    limit = requests.Response()
+    limit.status_code = 429
+    limit.headers["Retry-After"] = "3"
+    ok = requests.Response()
+    ok.status_code = 200
+    ok._content = b'{"candidates":[{"content":{"parts":[{"text":"Unverified"}]}}]}'
+    responses = iter([limit, ok])
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: next(responses))
+    monkeypatch.setattr(gemini.time, "sleep", delays.append)
+    with pytest.raises(gemini.ProviderError, match="no verifiable sources"):
+        gemini.generate("search", web=True)
+    assert delays == [3]
