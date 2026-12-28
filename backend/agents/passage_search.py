@@ -47,6 +47,7 @@ class PassageIndex:
         words = terms(question) - GENERIC
         scores = defaultdict(float)
         hits = defaultdict(int)
+        coverage = defaultdict(float)
         size = len(self.docs)
 
         def weight(count):
@@ -60,12 +61,14 @@ class PassageIndex:
             for index, boost in postings:
                 scores[index] += importance * boost
                 hits[index] += 1
-        # Reject isolated generic matches, especially when a key term is absent.
+                coverage[index] += importance
+        # Heading boosts affect ranking only. Require two thirds of the query's
+        # information weight so generic title terms cannot mask a missing concept.
         ranked = sorted(scores, key=scores.get, reverse=True)
         picked = []
         per_page = defaultdict(int)
         for i in ranked:
-            if hits[i] < min(2, len(words)) or scores[i] < 0.6 * total:
+            if hits[i] < min(2, len(words)) or coverage[i] * 3 < 2 * total:
                 continue
             doc = self.docs[i]
             url = doc.metadata["source"]

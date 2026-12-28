@@ -208,3 +208,12 @@ def test_quota_on_direct_match_preserves_excerpt_not_sticky(monkeypatch):
         {"question": question, "mode": "MATLAB Troubleshooting", "answer": answer}
     ]
     assert run_qna_workflow(question, history)["answer"] == "Fixed!"
+
+
+def test_passage_coverage_and_identifier_ranking():
+    pytest.importorskip("langchain_community")
+    # A train simulation and neural-network code generation both partially match.
+    assert not rag.search_passages("How do I train a neural network in MATLAB?", 6)
+    docs = rag.search_passages("Cannot connect to target TargetPC1", 6)
+    assert "TargetPC1" in docs[0].page_content
+    assert all("through-firewall" in doc.metadata["source"] for doc in docs)
