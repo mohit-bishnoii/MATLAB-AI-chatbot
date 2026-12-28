@@ -36,6 +36,11 @@ def check():
                     check_image(client, uid)
             return
         cid = client.get("/user/chats/" + uid).json["chats"][0]["chat_id"]
+        if "--kalman" in sys.argv:
+            from check_features import check_kalman
+
+            check_kalman(client, uid, cid)
+            return
         rag_enabled = os.getenv("ENABLE_RAG", "").lower() in ("1", "true", "yes")
         started = perf_counter()
         response = client.post(

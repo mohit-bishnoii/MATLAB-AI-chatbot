@@ -116,3 +116,46 @@ def check_features(client, uid):
             failures.append(f"{check.__name__}: {exc}")
     if failures:
         raise RuntimeError(" | ".join(failures))
+
+
+def check_kalman(client, uid, cid):
+    """Replay the real topic and mode switch in one chat on a cold process."""
+    from time import perf_counter
+
+    def submit(question, mode):
+        return require_ok(
+            client.post(
+                "/ask", json={"question": question, "mode": mode, "chat_id": cid}
+            )
+        )["answer"]
+
+    for question, source in [
+        ("can u tell me about one piece", "Wikipedia"),
+        ("Which MATLAB release introduced readmatrix?", "MathWorks"),
+    ]:
+        if submit(question, "Web Search")["source_provider"] != source:
+            raise RuntimeError("Expected direct source before mode switch")
+    start = perf_counter()
+    answer = submit(
+        "How do I implement a Kalman filter in MATLAB?", "MATLAB Troubleshooting"
+    )
+    print(f"[timing] Kalman /ask took {perf_counter() - start:.2f}s")
+    text = answer["answer"].lower()
+    if (
+        "kalman" not in text
+        or "```" not in text
+        or "=" not in text
+        or "one piece" in text
+        or "readmatrix" in text
+        or answer.get("excerpt_only")
+        or not any(
+            x.endswith("/kalman-filtering.html") for x in answer["contributing_links"]
+        )
+    ):
+        raise RuntimeError(
+            "Expected a cited Kalman implementation without unrelated context"
+        )
+    messages = require_ok(client.get(f"/user/chat/{uid}/{cid}"))["messages"]
+    if len(messages) != 3 or messages[-1]["answer"] != answer:
+        raise RuntimeError("Mode switch failed to preserve all three answers")
+    print("Live Kalman implementation, citation and saved history passed.")

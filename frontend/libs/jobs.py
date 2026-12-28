@@ -52,7 +52,7 @@ def finish(jobs, cid):
             logout()
             st.rerun()
         st.error(f"{job.question[:100]} — {exc}")
-    except Exception:
+    except (KeyError, ValueError, TypeError, RuntimeError):
         st.error("The background request failed. Check the server and retry.")
 
 
