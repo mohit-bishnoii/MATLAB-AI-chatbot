@@ -140,6 +140,8 @@ def check_kalman(client, uid, cid):
         "How do I implement a Kalman filter in MATLAB?", "MATLAB Troubleshooting"
     )
     print(f"[timing] Kalman /ask took {perf_counter() - start:.2f}s")
+    print("Kalman source links", answer["contributing_links"])
+    print(answer["answer"])
     text = answer["answer"].lower()
     if (
         "kalman" not in text
