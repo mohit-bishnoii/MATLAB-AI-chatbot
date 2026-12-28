@@ -9,6 +9,7 @@ from pygments.lexers.matlab import MatlabLexer
 from pygments.token import Name
 
 from . import mathworks
+from .cloud import configured, provider, tavily
 from .gemini import ProviderError, generate
 from .overview import overview
 
@@ -179,7 +180,7 @@ def topic_result(question, prompt):
             "source_titles": ["MathWorks · " + title],
             "contributing_links": [mathworks.ROOT + path],
         }
-        if os.getenv("GEMINI_API_KEY") or os.getenv("OLLAMA_MODEL"):
+        if configured():
             try:
                 context = "\n\n".join(passages)
                 summary = generate(
@@ -210,6 +211,12 @@ def search(prompt, question):
     if answer:
         return answer
     fallback = "No direct reference matched. Try a specific topic or MATLAB function."
+    if os.getenv("TAVILY_API_KEY"):
+        return tavily(question)
+    if provider() == "groq":
+        raise ProviderError(
+            fallback + " Configure TAVILY_API_KEY for broader web searches."
+        )
     if time.monotonic() < _google_retry_at:
         raise ProviderError("Google Search is rate limited (429). " + fallback, 429)
     if not os.getenv("GEMINI_API_KEY"):

@@ -136,7 +136,7 @@ def _download(path, window):
         or path.startswith("/")
     ):
         raise ValueError("Invalid documentation path")
-    response = requests.get(ROOT + path, timeout=(12, 15), allow_redirects=False)
+    response = requests.get(ROOT + path, timeout=(3, 6), allow_redirects=False)
     if response.status_code != 200 or not response.content:
         raise requests.RequestException("Documentation unavailable")
     return response.content

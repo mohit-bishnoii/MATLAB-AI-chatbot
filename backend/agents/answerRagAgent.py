@@ -7,6 +7,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+from .cloud import configured
 from .gemini import ProviderError, generate
 from .mathworks import terms
 from .passage_search import PassageIndex
@@ -314,8 +315,6 @@ def AnswerRagAgent(query, k=6, *, question=None):
     try:
         return grounded_answer(query, docs)
     except ProviderError as exc:
-        if direct and (
-            exc.status in (429, 503, 504) or not os.getenv("GEMINI_API_KEY")
-        ):
+        if direct and (exc.status in (429, 503, 504) or not configured()):
             return article_excerpt(direct)
         raise

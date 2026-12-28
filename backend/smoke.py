@@ -6,15 +6,12 @@ import uuid
 from time import perf_counter
 
 import database
+from agents.cloud import configured
 
 
 def check():
-    if sys.argv[1:] != ["--web"] and not (
-        os.getenv("GEMINI_API_KEY") or os.getenv("OLLAMA_MODEL")
-    ):
-        raise SystemExit(
-            "Configure GEMINI_API_KEY or OLLAMA_MODEL in backend/.env first."
-        )
+    if sys.argv[1:] != ["--web"] and not configured():
+        raise SystemExit("Configure the selected AI provider in backend/.env first.")
     database.client.admin.command("ping")
     name = "chat_smoke_" + uuid.uuid4().hex
     database.db = database.client[name]

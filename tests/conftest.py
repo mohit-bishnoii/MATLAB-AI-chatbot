@@ -24,6 +24,11 @@ def isolate(monkeypatch):
     monkeypatch.setenv("ADMIN_PASSWORD", "localtest")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     for name in (
+        "AI_PROVIDER",
+        "GROQ_API_KEY",
+        "TAVILY_API_KEY",
+        "GROQ_MODEL",
+        "RAG_SEARCH",
         "ENABLE_RAG",
         "RAG_EXPAND_QUERIES",
         "RAG_INDEX",

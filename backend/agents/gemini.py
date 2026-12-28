@@ -7,11 +7,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-
-class ProviderError(Exception):
-    def __init__(self, message, status=502):
-        super().__init__(message)
-        self.status = status
+from .cloud import ProviderError, groq, provider
 
 
 def quota_info(response):
@@ -42,7 +38,7 @@ def request_content(model, key, payload):
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": key},
                 json=payload,
-                timeout=(5, 45),
+                timeout=(4, 30),
             )
             response.raise_for_status()
             return response
@@ -121,6 +117,12 @@ def ollama(model, prompt, image, schema):
 
 
 def generate(prompt, *, image=None, web=False, schema=None):
+    if provider() == "groq":
+        if web:
+            raise ProviderError(
+                "Configure TAVILY_API_KEY for broad Web Search with Groq."
+            )
+        return groq(prompt, image, schema)
     # A plain local completion cannot verify web sources.
     local = os.getenv("OLLAMA_MODEL", "").strip() if not web else ""
     if local and not os.getenv("GEMINI_API_KEY"):

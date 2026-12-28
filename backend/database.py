@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agents.autocompleteAgent import get_matlab_suggestions
+from agents.cloud import configured, provider
 from agents.gemini import ProviderError
 from agents.imageQueryAgent import generate_query_from_image
 from bson import ObjectId
@@ -86,7 +87,12 @@ def ai_error(exc):
 @app.get("/health")
 def health():
     db.command("ping")
-    return jsonify(database="ok", gemini_configured=bool(os.getenv("GEMINI_API_KEY")))
+    return jsonify(
+        database="ok",
+        ai_provider=provider(),
+        ai_configured=configured(),
+        gemini_configured=bool(os.getenv("GEMINI_API_KEY")),
+    )
 
 
 def session(uid, admin=False):

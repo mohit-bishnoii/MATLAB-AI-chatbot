@@ -59,3 +59,65 @@ def test_broken_local_model_fails_cleanly(monkeypatch):
     with pytest.raises(gemini.ProviderError, match="Ollama") as error:
         gemini.generate("hello")
     assert "secret details" not in str(error.value)
+
+
+def test_groq_text_vision_and_search_isolation(monkeypatch):
+    from agents.web_search import search
+
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "private-groq")
+    calls = []
+
+    def send(url, **kw):
+        calls.append((url, kw))
+        assert not kw["allow_redirects"]
+        res = requests.Response()
+        res.status_code = 200
+        if "groq.com" in url:
+            assert kw["headers"]["Authorization"] == "Bearer private-groq"
+            res._content = b'{"choices":[{"message":{"content":"Solution"}}]}'
+        else:
+            assert url == "https://api.tavily.com/search"
+            assert kw["headers"]["Authorization"] == "Bearer private-tavily"
+            assert kw["json"]["query"] == "recent headlines"
+            res._content = b'{"answer":"News","results":[{"url":"javascript:invalid"},{"url":"https://example.com"}]}'
+        return res
+
+    monkeypatch.setattr(requests, "post", send)
+    assert (
+        gemini.generate("JSON", schema={"type": "object"})["model_provider"] == "Groq"
+    )
+    assert calls[0][1]["json"]["response_format"] == {"type": "json_object"}
+    assert (
+        gemini.generate("read", image={"mimeType": "image/png", "data": "abc"})[
+            "answer"
+        ]
+        == "Solution"
+    )
+    assert (
+        calls[1][1]["json"]["messages"][0]["content"][1]["image_url"]["url"]
+        == "data:image/png;base64,abc"
+    )
+    with pytest.raises(gemini.ProviderError, match="TAVILY"):
+        search("secret history", "recent headlines")
+    monkeypatch.setenv("TAVILY_API_KEY", "private-tavily")
+    assert search("secret history", "recent headlines")["contributing_links"] == [
+        "https://example.com"
+    ]
+    assert len(calls) == 3
+
+
+def test_groq_limit_does_not_forward_to_gemini(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+
+    def busy(url, **kw):
+        assert url.startswith("https://api.groq.com/")
+        response = requests.Response()
+        response.status_code = 429
+        return response
+
+    monkeypatch.setattr(requests, "post", busy)
+    with pytest.raises(gemini.ProviderError, match="Groq") as error:
+        gemini.generate("hello")
+    assert error.value.status == 429
