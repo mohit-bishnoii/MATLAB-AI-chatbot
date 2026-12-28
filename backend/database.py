@@ -325,4 +325,4 @@ def image_to_query():
 
 
 if __name__ == "__main__":
-    app.run(port=int(os.getenv("PORT", "5000")))
+    app.run(threaded=True, port=int(os.getenv("PORT", "5000")))

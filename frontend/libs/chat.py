@@ -1,9 +1,9 @@
 from datetime import datetime
-from time import perf_counter
 
 import streamlit as st
 
 from libs.api import call
+from libs.jobs import finish, progress, submit
 
 
 def show_answer(answer):
@@ -34,6 +34,9 @@ def chat():
     if not chats:
         chats = [call("/create-chat", data={})]
     names = {c["chat_id"]: c["chat_name"] for c in chats}
+    jobs = st.session_state.setdefault("pending", {})
+    for old in set(jobs) - set(names):
+        del jobs[old]
     with st.sidebar:
         st.title("🧠 Chats")
         if st.button("➕ New Chat"):
@@ -51,7 +54,11 @@ def chat():
             key="selected",
             format_func=lambda i: f"{names[i]} · {i[:6]}",
         )
-        if st.button("🗑️ Delete Chat"):
+        for other, job in jobs.items():
+            if other != cid:
+                status = "Ready to view" if job.future.done() else "In progress"
+                st.caption(f"{names[other]} · {other[:6]} — {status}")
+        if st.button("🗑️ Delete Chat", disabled=cid in jobs):
             call("/delete-chat", data={"chat_id": cid})
             st.rerun()
         mode = st.radio("Mode", ["MATLAB Troubleshooting", "Web Search"])
@@ -63,17 +70,14 @@ def chat():
             image = st.file_uploader(
                 "MATLAB screenshot", type=["jpg", "png", "jpeg"], key="image" + cid
             )
-            if image and st.button("Generate Answer from Image"):
-                with st.spinner("Reading screenshot…", show_time=True):
-                    question = call(
-                        "/image-to-query",
-                        files={"file": (image.name, image.getvalue())},
-                    )["query"]
-                with st.spinner("Preparing answer…", show_time=True):
-                    call(
-                        "/ask",
-                        data={"chat_id": cid, "question": question, "mode": mode},
-                    )
+            if image and st.button("Generate Answer from Image", disabled=cid in jobs):
+                submit(
+                    jobs,
+                    cid,
+                    mode,
+                    "Uploaded screenshot",
+                    (image.name, image.getvalue()),
+                )
         with st.expander("Autocomplete"):
             prefix = st.text_input(
                 "Start a MATLAB question", max_chars=500, key="prefix" + cid
@@ -86,20 +90,20 @@ def chat():
                 if st.button(suggestion, key=cid + suggestion):
                     st.session_state["input" + cid] = suggestion
     st.title("MATLAB Troubleshooter")
+    completed = finish(jobs, cid)
     for turn in call(f"/user/chat/{uid}/{cid}")["messages"]:
         with st.chat_message("user"):
             st.markdown(turn.get("question", ""))
         with st.chat_message("assistant"):
             show_answer(turn.get("answer", ""))
-    question = st.chat_input("Type your message...", key="input" + cid)
-    if question:
+    if completed:
+        st.caption(completed)
+    if cid in jobs:
         with st.chat_message("user"):
-            st.markdown(question)
-        label = "Searching the web…" if mode == "Web Search" else "Preparing answer…"
-        started = perf_counter()
-        with st.chat_message("assistant"), st.spinner(label, show_time=True):
-            result = call(
-                "/ask", data={"chat_id": cid, "question": question, "mode": mode}
-            )
-            show_answer(result["answer"])
-            st.caption(f"Answered in {perf_counter() - started:.1f} seconds")
+            st.markdown(jobs[cid].question)
+        progress(jobs[cid])
+    question = st.chat_input(
+        "Type your message...", key="input" + cid, disabled=cid in jobs
+    )
+    if question and cid not in jobs:
+        submit(jobs, cid, mode, question)

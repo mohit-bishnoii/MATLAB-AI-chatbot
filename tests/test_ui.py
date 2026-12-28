@@ -9,7 +9,7 @@ from werkzeug.serving import make_server
 
 @pytest.fixture
 def ui(monkeypatch):
-    server = make_server("127.0.0.1", 0, database.app)
+    server = make_server("127.0.0.1", 0, database.app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setenv("BACKEND_URL", f"http://127.0.0.1:{server.server_port}/")
@@ -115,3 +115,33 @@ def test_switch_from_matlab_to_general_web_during_quota_limit(ui, monkeypatch, m
     ui.run()
     assert len(ui.chat_message) == 4 and len(model) == 1
     assert ui.markdown[-1].value == "A manga series."
+
+
+def test_switch_during_request_keeps_answer_in_original_chat(ui, monkeypatch):
+    from threading import Event
+
+    started, release = Event(), Event()
+    calls = []
+
+    def slow(question, *args):
+        calls.append(question)
+        started.set()
+        assert release.wait(15)
+        return {"answer": "Saved in original chat", "contributing_links": []}
+
+    monkeypatch.setattr(database, "run_qna_workflow", slow)
+    login(ui, "Sign Up", "background")
+    try:
+        ui.chat_input[0].set_value("A slow MATLAB question").run()
+        assert started.wait(2) and ui.chat_input[0].disabled
+        job = next(iter(ui.session_state["pending"].values()))
+        button(ui, "New Chat")
+        assert not ui.chat_message and not ui.chat_input[0].disabled
+    finally:
+        release.set()
+    job.future.result(timeout=5)
+    ui.run()
+    assert not ui.chat_message
+    ui.radio[0].set_value(next(iter(ui.session_state["pending"]))).run()
+    assert ui.markdown[-1].value == "Saved in original chat"
+    assert calls == ["A slow MATLAB question"]

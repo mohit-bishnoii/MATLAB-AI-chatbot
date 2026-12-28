@@ -9,9 +9,14 @@ def logout():
     st.query_params.clear()
 
 
-def call(path, *, data=None, files=None, params=None):
+class ApiError(Exception):
+    def __init__(self, message, status=0):
+        super().__init__(message)
+        self.status = status
+
+
+def request_api(path, token, *, data=None, files=None, params=None):
     url = os.getenv("BACKEND_URL", "http://127.0.0.1:5000").rstrip("/") + path
-    token = st.session_state.get("token")
     headers = {"Authorization": "Bearer " + token} if token else {}
     try:
         res = requests.request(
@@ -24,15 +29,24 @@ def call(path, *, data=None, files=None, params=None):
             timeout=(5, 450 if path == "/ask" else 115),
         )
         body = res.json()
-    except requests.RequestException:
-        st.error(
+    except requests.RequestException as exc:
+        raise ApiError(
             "Cannot reach the chatbot API. Check BACKEND_URL and the Flask server."
-        )
-        st.stop()
-    if res.status_code == 401 and token:
-        logout()
-        st.rerun()
+        ) from exc
     if not res.ok:
-        st.error(body.get("error") or body.get("message") or "Request failed.")
-        st.stop()
+        raise ApiError(
+            body.get("error") or body.get("message") or "Request failed.",
+            res.status_code,
+        )
     return body
+
+
+def call(path, **kwargs):
+    try:
+        return request_api(path, st.session_state.get("token"), **kwargs)
+    except ApiError as exc:
+        if exc.status == 401 and st.session_state.get("token"):
+            logout()
+            st.rerun()
+        st.error(str(exc))
+        st.stop()
