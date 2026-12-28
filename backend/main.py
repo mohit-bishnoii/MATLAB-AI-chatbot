@@ -1,10 +1,7 @@
-import re
 from typing import TypedDict
 
 from agents.answerQnaAgent import AnswerQnaAgent
 from agents.answerRagAgent import AnswerRagAgent
-from agents.decisionAgents import isQueryRelevantAgent
-from agents.intialAnsweringAgent import InitialAnsweringAgent
 from agents.qnaDbAgents import QuestionFinderAgent
 from agents.web_search import search
 from langgraph.graph import END, START, StateGraph
@@ -23,32 +20,32 @@ def route(state):
         return "web"
     if state["cached"]:
         return "reuse"
-    if re.search(r"\b(matlab|simulink|speedgoat)\b", state["question"], re.IGNORECASE):
-        return "matlab"
-    return "matlab" if isQueryRelevantAgent(state["prompt"]) else "general"
+    # The user already selected the mode. Handle scope in the answer itself.
+    return "matlab"
 
 
 workflow = StateGraph(State)
-workflow.add_conditional_edges(START, route, ["web", "reuse", "matlab", "general"])
+workflow.add_conditional_edges(START, route, ["web", "reuse", "matlab"])
 workflow.add_node("web", lambda s: {"result": search(s["prompt"], s["question"])})
 workflow.add_node("reuse", lambda s: {"result": AnswerQnaAgent(s["cached"])})
 workflow.add_node(
     "matlab", lambda s: {"result": AnswerRagAgent(s["prompt"], question=s["question"])}
 )
-workflow.add_node("general", lambda s: {"result": InitialAnsweringAgent(s["prompt"])})
-for node in ("web", "reuse", "matlab", "general"):
+for node in ("web", "reuse", "matlab"):
     workflow.add_edge(node, END)
 app = workflow.compile()
 
 
 def run_qna_workflow(query, history=(), mode="MATLAB Troubleshooting"):
     turns = []
-    for turn in history[-5:]:
+    for turn in history[-3:]:
+        if turn.get("mode", mode) != mode:
+            continue
         answer = turn.get("answer", "")
         if isinstance(answer, dict):
             answer = answer.get("answer", "")
         turns.append(
-            f"User: {turn.get('question', '')[:2000]}\nAssistant: {str(answer)[:3000]}"
+            f"User: {turn.get('question', '')[:700]}\nAssistant: {str(answer)[:1300]}"
         )
     prompt = "\n".join([*turns, "Current question: " + query])
     cached = (

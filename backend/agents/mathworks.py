@@ -60,6 +60,7 @@ ALIASES = {
     "charts": "plot",
     "chart": "plot",
     "graph": "plot",
+    "filtering": "filter",
     "plotting": "plot",
     "indexing": "index",
     "indices": "index",

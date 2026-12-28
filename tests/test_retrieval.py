@@ -54,6 +54,7 @@ def test_faiss(monkeypatch, tmp_path, model):
         str(tmp_path), Tiny(), allow_dangerous_deserialization=True
     )
     monkeypatch.setenv("ENABLE_RAG", "true")
+    monkeypatch.setenv("RAG_SEARCH", "vector")
     monkeypatch.setattr(rag, "load_store", lambda: store)
     result = rag.AnswerRagAgent("plot", k=1)
     assert result["contributing_links"] == ["https://example.org/plot"]
@@ -138,55 +139,52 @@ def test_article_cache_verifies_bytes_before_loading(tmp_path):
         rag.articles(path)
 
 
-def test_weak_article_retries_full_search_and_only_cites_used_sources(monkeypatch):
+@pytest.mark.parametrize("ids", [[2], [], [9], [True]])
+def test_one_call_cites_only_valid_evidence(monkeypatch, ids):
+    import json
+
     from langchain_core.documents import Document
 
-    unrelated = Document(
-        page_content="wrong", metadata={"source": "https://example.org/unrelated"}
-    )
-    right = Document(
-        page_content="solution", metadata={"source": "https://example.org/right"}
-    )
-    searches = []
+    docs = [
+        Document(page_content=url, metadata={"source": url})
+        for url in ("wrong", "right")
+    ]
+    calls = []
 
-    def retrieve(q, question, k, *, expand=False):
-        searches.append(expand)
-        return [unrelated, right]
+    def reply(*args, **kwargs):
+        calls.append(args)
+        return {"answer": json.dumps({"sources": ids, "answer": "Solution"})}
+
+    monkeypatch.setattr(rag, "generate", reply)
+    result = rag.grounded_answer("MATLAB issue", docs)
+    assert result["answer"] == "Solution" and len(calls) == 1
+    assert result["contributing_links"] == (["right"] if ids == [2] else [])
+    assert ("notice" in result) == (ids != [2])
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How do I implement a Kalman filter in MATLAB?",
+        "Fit a Weibull distribution in MATLAB",
+    ],
+)
+def test_mode_change_is_one_generation_without_vectors(monkeypatch, model, question):
+    pytest.importorskip("langchain_community")
+    from main import run_qna_workflow
 
     monkeypatch.setenv("ENABLE_RAG", "true")
-    monkeypatch.setattr(rag, "match_article", lambda *args: [unrelated])
-    monkeypatch.setattr(rag, "retrieve", retrieve)
-    answers = iter(
-        ['{"sources":[],"answer":""}', '{"sources":[2],"answer":"Actual solution"}']
+    monkeypatch.setattr(
+        rag, "load_store", lambda: pytest.fail("unexpected model startup")
     )
-    monkeypatch.setattr(rag, "generate", lambda q, **kwargs: {"answer": next(answers)})
-    result = rag.AnswerRagAgent("MATLAB issue")
-    assert searches == [True]
-    assert result["answer"] == "Actual solution"
-    assert result["contributing_links"] == ["https://example.org/right"]
-
-
-def test_uncovered_question_never_attaches_nearest_unrelated_links(monkeypatch):
-    from langchain_core.documents import Document
-
-    unrelated = Document(
-        page_content="wrong", metadata={"source": "https://example.org/wrong"}
+    result = run_qna_workflow(
+        question, [{"mode": "Web Search", "question": "One Piece"}]
     )
-    monkeypatch.setenv("ENABLE_RAG", "true")
-    monkeypatch.setattr(rag, "match_article", lambda *args: [])
-    monkeypatch.setattr(rag, "retrieve", lambda *a, **kw: [unrelated])
-    answers = iter(
-        [
-            '{"sources":[],"answer":""}',
-            '{"sources":[9],"answer":"Unrelated"}',
-            "Check the release.",
-        ]
-    )
-    monkeypatch.setattr(rag, "generate", lambda q, **kwargs: {"answer": next(answers)})
-    result = rag.AnswerRagAgent("MATLAB issue")
-    assert result["answer"] == "Check the release."
-    assert not result["contributing_links"]
-    assert "No supporting local documentation" in result["notice"]
+    assert len(model) == 1 and "One Piece" not in str(model)
+    if "Kalman" in question:
+        assert result["contributing_links"][0].endswith("kalman-filtering.html")
+    else:
+        assert "notice" in result
 
 
 def test_quota_on_direct_match_preserves_excerpt_not_sticky(monkeypatch):
