@@ -29,11 +29,15 @@ On subsequent starts use `docker start matlab-chat-mongo`. Stop it with `docker 
 
 ### Configure the backend
 
-Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions secret is available only to the runner. For generation, choose Gemini or a local Ollama model. See [the local setup](README.md#using-the-app-without-a-gemini-key).
+Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions secret is available only to the runner. For generation, choose Gemini, Groq or a local Ollama model. See [the local setup](README.md#using-the-app-without-a-gemini-key).
 
 | Setting | What to put there |
 | --- | --- |
 | GEMINI_API_KEY | Your private key for generation and image processing. Google Search access is optional. The direct documentation check works without a key. |
+| AI_PROVIDER | Default gemini. Set groq to send text and images to Groq instead. |
+| GROQ_API_KEY and GROQ_MODEL | Supply your Groq key and a model that supports images and JSON, such as qwen/qwen3.8-27b. |
+| TAVILY_API_KEY | Optional. Uses Tavily for broad web searches. Without it, broad searches require Gemini mode and Google grounding quota. |
+| RAG_SEARCH | Default lexical. Set vector to load BGE and FAISS. |
 | OLLAMA_MODEL | Optional model served at 127.0.0.1:11434. Leave GEMINI_API_KEY blank to use Ollama alone. With both configured, Ollama backs up non-search generation for 429, 503 and 504 errors. |
 | WIKIPEDIA_ENABLED | Defaults to true. Set false to disable Wikipedia lookups. |
 | GEMINI_MODEL | Keep the example value unless your account requires a different compatible model |
@@ -41,7 +45,7 @@ Open `backend/.env` in an editor. Do not commit this file. The GitHub Actions se
 | MONGODB_URI | Use mongodb://127.0.0.1:27017 for the container or your Atlas connection string |
 | ENABLE_RAG | Set true for the bundled documentation and citations |
 | RAG_INDEX | Keep bundled for the repository index |
-| RAG_EXPAND_QUERIES | Defaults to false. Set true to start with multi-query retrieval. Otherwise expanded retrieval runs when initial grounding fails. |
+| RAG_EXPAND_QUERIES | Defaults to false. Set true to start with multi-query retrieval. This adds API calls and CPU work. |
 | ADMIN_USERNAME and ADMIN_PASSWORD | Optional. Set both for dashboard access |
 | PORT | Default 5000. On a Mac, try 5001 if another service occupies 5000 |
 
@@ -84,24 +88,25 @@ flowchart TD
     F --> G[LangGraph router]
     G -->|Web| W[Check MathWorks or Wikipedia]
     W -->|Matching reference or guide| O[Store answer and links]
-    W -->|No useful match| H[Google Search grounding]
+    W -->|No useful match| H[Tavily or Google Search]
     G -->|Immediate repeat| I[Reuse last answer]
-    G -->|General| J[Short response]
     G -->|MATLAB| K{Retrieval enabled}
-    K -->|Yes| Q{Unique article match}
+    K -->|Default| Q{Unique article match}
     Q -->|Yes| M[Model with excerpts]
-    Q -->|No or expansion enabled| L[BGE and FAISS]
+    Q -->|No| L[Term index or optional vectors]
     L --> M[Model with excerpts]
+    K -->|Vector enabled| L
     K -->|No| N[Direct model answer]
     H -->|Grounded answer| O
     I --> O
-    J --> O
     M --> O
     N --> O
     O --> P[Render chat]
 ```
 
 ### UI and API
+
+[Background requests](frontend/libs/jobs.py) capture the chat ID, mode and session token at submission. Each Streamlit session keeps at most one pending job per conversation. A worker runs the API request while you can visit another chat. Flask saves to the original chat before returning. A small fragment polls the active job once a second. The UI reads the saved message after completion. Switching chats is supported. Restarting the servers can interrupt active work and logging out clears pending indicators. This is an in-process pool, not a durable queue.
 
 - [frontend/app.py](frontend/app.py) selects login, chat or admin. [auth.py](frontend/libs/auth.py) posts credentials and retains a signed token in Streamlit session state. [api.py](frontend/libs/api.py) attaches it to requests, handles timeouts and clears expired sessions.
 - [chat.py](frontend/libs/chat.py) uses chat IDs for selection. It loads the selected conversation from Flask, handles uploads and suggestions and displays answers and source buttons. Choosing a suggestion fills the input for editing. A new chat has independent history.
@@ -110,11 +115,11 @@ flowchart TD
 
 ### Answer selection
 
-[main.py](backend/main.py) builds a prompt from the current question and up to five previous turns in this chat. Each old question is capped at 2,000 characters and each old answer at 3,000. No global conversation is shared between users.
+[main.py](backend/main.py) builds a prompt from the current question and matching-mode messages from the last three turns in this chat. Each old question is capped at 700 characters and each old answer at 1,300. No global conversation is shared between users.
 
-1. Web Search checks MathWorks function references, eligible Wikipedia overviews and MathWorks guides. Only an unmatched request needs Google Search grounding. See the search details below.
+1. Web Search checks MathWorks function references, eligible Wikipedia overviews and MathWorks guides. Unmatched requests use Tavily if configured or Google grounding in Gemini mode. See the search details below.
 2. For an immediate repeat of at least 20 characters in the same troubleshooting mode, qnaDbAgents.py and answerQnaAgent.py can return the last successful answer. Exact case matters for MATLAB identifiers. This is separate from the old shared qnaDB files.
-3. A question that names MATLAB, Simulink or Speedgoat goes straight to troubleshooting. For ambiguous questions, decisionAgents.py asks the model whether the question concerns MATLAB or Simulink. intialAnsweringAgent.py handles general conversation. The spelling of this filename is historical.
+3. The mode selected in the UI determines the route. The answer prompt handles subject scope without a separate model classification call.
 4. For MATLAB queries, answerRagAgent.py answers directly when retrieval is off. When enabled it fetches excerpts before generating an answer.
 5. [gemini.py](backend/agents/gemini.py) sends stateless REST requests. It handles text, image bytes and Google grounding. [imageQueryAgent.py](backend/agents/imageQueryAgent.py) validates image dimensions and format before sending image data to the configured model. The second request uses the extracted text in the selected mode. The original screenshot is not saved in the MongoDB message.
 6. autocompleteAgent.py suggests up to three matching completions on demand. queryAnnotatorAgent.py is a separate categorization utility outside the current answer graph.
@@ -137,17 +142,17 @@ When the docs do not cover a request, the app can still ask Google through Gemin
 
 - The bundled index has 3,631 vectors of dimension 768 from 249 source URLs. Many passages repeat. Most of the material concerns Simulink Real-Time and related topics. It is not a complete MATLAB manual. Use Web Search for broader or newer information.
 - The default search checks the Git blob ID of the bundled document file and groups passages by source in memory. It compares the current question to words from each article URL. A single match must cover at least half the title, share at least two terms and include a term in at most three titles. The backend sends passages from that article, including the symptom and available workaround, directly to the model. If generation is unavailable for a strong article match, the app can display labeled excerpts instead. These can be incomplete and an immediate repeat tries generation again.
-- For ambiguous and unmatched questions the backend verifies both bundled files, loads the CPU embedding model and caches the vector store for that process. A custom index always uses vector search. If using a custom index, only load one you built and trust because the metadata is serialized with pickle.
-- The first search normally uses the current question before history. When no supporting text is identified, the model suggests up to four search variants for a deeper search. RAG_EXPAND_QUERIES=true starts with this step. Invalid output falls back to the original question. The original is always searched. Each search requests extra hits, removes duplicate text from the same source and keeps up to six distinct excerpts.
+- For unmatched titles, [passage_search.py](backend/agents/passage_search.py) looks up normalized terms in a cached inverted index. Rare terms and matches in headings receive more weight. Results must meet a coverage threshold and come from diverse passages. The index includes an additional local note on linear Kalman filtering with a MathWorks reference. Keyword retrieval may miss paraphrases. Set RAG_SEARCH=vector for semantic matching. Custom indexes use vector retrieval and should come only from trusted sources.
+- Search uses the current question alone. RAG_EXPAND_QUERIES=true opts into BGE and FAISS with up to four extra generated queries. The initial model download may take time. The default path avoids these network and CPU costs.
 - Reciprocal rank fusion adds 1/(60 + position) for each different search in which an excerpt appears, starting at position zero. This rewards passages that rank well across queries. One repeated passage can contribute only once per search.
-- The top six passages may describe symptoms while the fix is filed elsewhere in the same article. The backend adds matching solution or workaround sections, removes repeats, limits each excerpt to 4,000 characters and asks the model to identify supporting excerpt numbers. The backend rejects invalid numbers. If even expanded retrieval supplies no usable evidence, the app labels the answer as general guidance and omits document links. A broken index still raises an error. The app does not automatically send troubleshooting questions to web search or write answers into the index. The UI shows up to five distinct source links. A source link indicates retrieval and does not guarantee that every statement is correct.
+- The top six passages may describe symptoms while the fix is filed elsewhere in the same article. The backend adds matching solution or workaround sections, removes repeats, passes at most five excerpts of up to 2,400 characters each and asks the model to identify supporting excerpt numbers. The backend rejects invalid numbers. If the model indicates insufficient evidence or references missing passage numbers, the app labels the answer as general guidance and omits document links. A broken index still raises an error. The app does not automatically send troubleshooting questions to web search or write answers into the index. The UI shows up to five distinct source links. A source link indicates retrieval and does not guarantee that every statement is correct.
 - [scrapingAgent.py](backend/agents/scrapingAgent.py) is a separate builder. It starts from MathWorks troubleshooting documentation, follows related links, extracts sections, splits the text, embeds it and writes a separate local index. It is not part of normal startup.
 
 ### Trace a screenshot from upload to answer
 
 Suppose a Simulink Real-Time dialog says it cannot connect to TargetPC1. Streamlit sends the file as multipart form data to `POST /image-to-query`. The vision model reads the text and preserves the identifier. The UI then posts the extracted question, selected mode and chat ID to `POST /ask`. In troubleshooting mode, retrieval can find a matching error dialog and its workaround on the same MathWorks page. In Web Search mode the extracted question goes through the documentation-first search described above. Opening the chat again reads the saved question and answer without submitting the image a second time.
 
-An explicit MATLAB question normally needs one model request for the answer. Ambiguous questions can add a classification request. Deeper retrieval can add a query expansion call and another answer attempt. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
+A new MATLAB text question normally needs one request. Optional vector query expansion adds a generation request. An image adds one more vision request. A Web Search turn skips classification and vector retrieval. Exact repeats can avoid model calls in troubleshooting mode. Requests rejected with a short retry delay can be retried once. If a quota limit persists, wait before submitting again.
 
 ## 4. Storage and error handling
 
@@ -203,4 +208,4 @@ The first two commands need no Gemini key. The automated suite uses simulated pr
 
 The web check verifies a One Piece Wikipedia overview and a two-axis plot lookup and checks the release and source metadata against the [MathWorks readmatrix version history](https://www.mathworks.com/help/matlab/ref/readmatrix.html). The plain smoke command checks the stored answer and, with retrieval enabled, a firewall article and remedy. The image check uses the Simulink window from the original screenshot under results, verifies the target name and requests troubleshooting. All three compare the stored chat with the returned answer. The pauses separate bursts of requests on rate-limited keys. They cannot reset a daily quota. Use `--features` to run the image and web checks together when capacity allows.
 
-The Flask development server is intended for local use. Before public deployment, plan for HTTPS, rate limits, access controls, backups and retention of prompts and chat logs. When configured, Gemini receives question context and uploaded images. Web Search can send topics to Wikipedia and questions to Google. Avoid entering secrets.
+The Flask development server is intended for local use. Before public deployment, plan for HTTPS, rate limits, access controls, backups and retention of prompts and chat logs. The selected provider receives question context and uploaded images. Web Search can send topics to Wikipedia and questions to Tavily or Google. Avoid entering secrets.

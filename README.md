@@ -3,9 +3,8 @@
 [Step-by-step setup, code walkthrough, data flow and verification](GUIDE.md)
 
 The Streamlit client talks to Flask. MongoDB stores accounts and conversations.
-LangGraph routes requests to Gemini, optional FAISS retrieval, live MathWorks documentation or
-Google Search. Only the last five turns from the selected chat are sent as
-conversation context. An immediate repeat of the same long question in
+LangGraph handles chat reuse, documentation retrieval and web searches.
+Only same-mode entries among the three most recent turns in the active chat are used for context. An immediate repeat of the same long question in
 troubleshooting mode can reuse that chat’s last answer. The old shared qnaDB
 index is no longer used.
 
@@ -43,6 +42,21 @@ for database connectivity and key presence. For another port, set PORT in
 backend/.env and export BACKEND_URL in the Streamlit shell.
 Use HTTPS if deploying beyond localhost. The built-in Flask server is for development.
 
+## Choosing a cloud provider
+
+The default remains Gemini. To switch to [Groq](https://console.groq.com/keys), add the following settings in backend/.env and restart Flask. Keep real keys out of Git. No new Python packages are required.
+
+```dotenv
+AI_PROVIDER=groq
+GROQ_API_KEY=
+GROQ_MODEL=qwen/qwen3.8-27b
+TAVILY_API_KEY=
+RAG_SEARCH=lexical
+RAG_EXPAND_QUERIES=false
+```
+
+Fill in GROQ_API_KEY to send model requests including screenshots to Groq. With this selection the app does not send requests to Gemini. If you want broader web results beyond direct public references, fill in [TAVILY_API_KEY](https://app.tavily.com/). When configured, Tavily receives unmatched web questions and supplies an answer and sources in place of Google grounding. Each service has its own quota. Check `ai_provider` and `ai_configured` on /health. These fields show settings only. Verify with `python backend/smoke.py --kalman` and `python backend/smoke.py --image` from an activated environment with retrieval and MongoDB enabled.
+
 ## Using the app without a Gemini key
 
 - In Web Search, try `readmatrix` or `Tell me about One Piece`. The app can show live MathWorks references and short Wikipedia overviews with source links. General Google results require Gemini with available search quota.
@@ -54,7 +68,7 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 
 - MATLAB Troubleshooting uses Gemini by default. Enable documentation retrieval below for local citations.
 - Web Search can check MathWorks references, Wikipedia overviews and MathWorks topic guides. Try “How do I plot two y axes?” without a Google Search quota. Google remains a fallback for unmatched requests.
-- Image troubleshooting sends a PNG or JPEG to Gemini and submits the extracted question to the selected chat.
+- Image troubleshooting sends a PNG or JPEG to the configured vision model and submits the extracted question to the selected chat.
 - Autocomplete runs on demand. Chat history and answers persist in MongoDB. Admins can export sensitive logs, so restrict that role.
 - Sessions last eight hours. Reloading Streamlit can require login. External API clients must send the token from /auth or /signup as an Authorization bearer token. Admin login uses /auth with admin set to true. The legacy Q&A endpoints are admin-only.
 - Existing plaintext passwords migrate on successful login. Back up data before upgrading and rotate any credentials previously shared or exposed. Old inactive accounts still need migration or reset.
@@ -66,8 +80,7 @@ Use HTTPS if deploying beyond localhost. The built-in Flask server is for develo
 ```
 
 Set ENABLE_RAG=true and restart Flask. A distinctive match to a bundled article
-can use its text directly. Other questions start with one vector search. If the model reports insufficient evidence,
-the app retries with expanded queries. Set RAG_EXPAND_QUERIES=true to start with the deeper search.
+can use its text directly. Other questions use an in-memory term index over the bundled passages. The default uses one model generation per fresh text answer, excluding provider retries. Set RAG_SEARCH=vector to opt into semantic retrieval or RAG_EXPAND_QUERIES=true for additional model-generated searches.
 If no supporting passage is identified, the app labels model guidance and omits source links.
 Chat messages never update the documentation index.
 The first vector search downloads
@@ -91,7 +104,7 @@ small deterministic vectors and skips if its optional packages are absent.
 
 For a live check, run `.venv/bin/python backend/smoke.py` against a development
 MongoDB server where the account may create and drop a temporary database.
-It sends a sample MATLAB question to Gemini, which may incur charges, verifies
+It sends a sample MATLAB question to the configured provider, which may incur charges, verifies
 the stored reply, checks for citations when retrieval is enabled and removes
 only the uniquely named test database. It does not start Streamlit. Use --image and --web for separate live checks. See [the guide](GUIDE.md) for the verification sequence.
 
